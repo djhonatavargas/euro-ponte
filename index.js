@@ -1096,6 +1096,7 @@ async function executar(nome, entrada, ctx) {
     if (nome === 'registrar_crm') {   // visitas: guardadas para os lembretes (também no modo teste, só para o número de teste)
       // "Em negociação" é só de quem já veio ao escritório: quem move para lá é o Djhonata, no CRM. A assistente fica em atendimento.
       if (/^negocia/i.test(String(entrada.novoStatus || ''))) { entrada.novoStatus = 'atendimento'; log('registrar_crm: a assistente pediu negociacao, ficou em atendimento'); }
+      if (/^(desistiu|sem_interesse)$/i.test(String(entrada.novoStatus || '')) && EH_VER_COM_CONJUGE(entrada)) { entrada.novoStatus = 'atendimento'; log('registrar_crm: "vou ver com o marido" não é desistência, ficou em atendimento', ctx.telefone || ctx.jid); }
       const st = String(entrada.novoStatus || '').toLowerCase();
       if (st === 'visita_marcada' && entrada.data) guardarVisita(ctx.jid, String(entrada.data), String(entrada.hora || ''), 'assistente');
       if (['remarcar', 'sem_interesse', 'sem_perfil', 'pausado', 'desistiu', 'negociacao'].includes(st)) cancelarVisita(ctx.jid, st);
@@ -1413,6 +1414,7 @@ function acharCitada(jid, alvo) {
   return m ? { key: { remoteJid: jid, id: m.id, fromMe: false }, message: { conversation: String(m.texto).slice(0, 1000) } } : null;
 }
 // 30/11/2026 (check-up dos atendimentos): a assistente chamou cliente pelo bairro ("Jardim Iririú, uma correção...") e mandou frase começando com vírgula (", e contigo?") quando não sabia o nome. Tira o vocativo errado.
+const EH_VER_COM_CONJUGE = (e) => { const t = JSON.stringify(e || {}); return /(marido|esposa|esposo|mulher|namorad|noiv|companheir|conversar com|ver com|mostrar pr|pensar|adiou|depois (te )?fal)/i.test(t) && !/(n[ãa]o quer|comprou|fechou com outr|j[áa] comprou|sem perfil|n[ãa]o tem interesse)/i.test(t); };   // 30/11/2026: "vou ver com meu marido" não é desistência
 const BAIRROS_VOC = ['Jardim Iririú','Jardim Iririu','Iririú','Iririu','Comasa','Aventureiro','Boa Vista','Espinheiros','Jardim Paraíso','Jardim Paraiso','Vila Nova','Adhemar Garcia','Fátima','Fatima','Parque Guarani','Petrópolis','Petropolis','Saguaçu','Saguacu','Costa e Silva','Floresta','Itaum','Guanabara','Bucarein','Centro','Glória','Gloria','América','America','Pirabeiraba','Rio Bonito','Morro do Meio','Paranaguamirim','Ulysses Guimarães','Jarivatuba','Zona Industrial Tupy'];
 function semVocativoErrado(t) {
   let x = String(t || '');
@@ -2345,6 +2347,7 @@ async function ensaioFerramenta(nome, entrada, ctx) {
   if (nome === 'enviar_arquivo' && ctx.demanda) { const c = String((entrada || {}).caminho || ''); if (/\.mp4$/i.test(c)) { ctx.videos = ctx.videos || new Set(); if (ctx.videos.has(c)) return 'Esse vídeo já foi enviado nesta conversa: não mande de novo. Siga a conversa só com texto.'; ctx.videos.add(c); } }
   if (ENSAIO_LEITURA.has(nome)) return executar(nome, entrada, ctx);
   // 26/11/2026: no ensaio a resposta tem que ser igual à de verdade; antes dizia "nada saiu de verdade" e a IA achava que o vídeo tinha falhado
+  if (nome === 'registrar_crm' && /^(desistiu|sem_interesse)$/i.test(String((entrada || {}).novoStatus || '')) && EH_VER_COM_CONJUGE(entrada)) return 'Não registrado como desistência: cliente que vai ver com o marido, a esposa ou quem decide junto continua em atendimento. Convide os dois juntos e pergunte o dia em que ele pode (regra "VOU VER COM MEU MARIDO" NÃO É DESISTÊNCIA).';
   if (nome === 'enviar_arquivo') { const kc = String((entrada || {}).caminho || '').split('?')[0].toLowerCase(); ctx.arqEnv = ctx.arqEnv || new Set(); if (ctx.arqEnv.has(kc)) return 'Esse arquivo já foi enviado a este cliente agora há pouco: não mande de novo. Se quiser dizer algo, mande só o texto.'; ctx.arqEnv.add(kc); }
   if (nome === 'enviar_arquivo') { try { const pz = pastaDoCaminho(String((entrada || {}).caminho || '')); if (pz) { ctx.ofertas = ctx.ofertas || {}; ctx.ofertas[pz] = 'o vídeo'; } } catch (e) { } return 'Enviado.'; }
   if (nome === 'agenda_visita') return /consult|livre|ver/i.test(String((entrada || {}).acao || '')) ? (/^(1[89])/.test(String((entrada || {}).aPartirDe || '')) ? 'Horários livres nesse dia: 18h e 19h.' : 'Horários livres nesse dia: 9h, 10h, 13h, 14h, 15h, 16h, 17h, 18h e 19h.') : 'Horário livre e marcado na agenda. Confirme ao cliente.';
