@@ -565,7 +565,7 @@ function simularFluxo(e) {
   if (!obra) {
     if (resto > 0 && nPos) resto = posChaves(resto);
     if (posLinha) L.push(posLinha);
-    if (resto >= 1) { L.push(`✅ Complemento da entrada: ${brl(resto)} (a gente combina como fica: ${posTxt ? 'reforços depois das chaves, FGTS, subsídio, ou um carro ou moto no negócio' : 'com subsídio, FGTS, um carro ou moto no negócio, ou parcelado depois das chaves'})`); falta = resto; }
+    if (resto >= 1) { L.push(`✅ Complemento da entrada: ${brl(resto)} (a gente combina como fica: ${posTxt ? 'reforços depois das chaves, FGTS, ou um carro ou moto no negócio' : (/n[ãa]o\s+(?:faz|aceita|trabalha com|tem)\s+p[óo]s[- ]?chaves|sem\s+p[óo]s[- ]?chaves/i.test(JSON.stringify(f || {})) ? 'com FGTS ou um carro ou moto no negócio' : 'com FGTS, um carro ou moto no negócio, ou parcelado depois das chaves, se a construtora aceitar')})`); falta = resto; }
   } else if (resto > 0) {
     parcelaUsada = Math.min(parcela, acima(resto / n));   // não pede por mês mais do que precisa
     const parcelado = Math.min(resto, cent(parcelaUsada * n));
@@ -863,7 +863,7 @@ async function executar(nome, entrada, ctx) {
       // 27/11/2026 (Djhonata): antes da primeira conta, perguntar quanto paga de aluguel (para comparar com a parcela), uma vez por conversa
       try { if (!ctx.dono && (Number(entrada.sinal) || 0) > 0 && !ctx.perguntouAluguel && !lerEsp(ctx.jid).some(m => m.autor === 'cliente' && /alugu|moro com (meus|minha|os|a )|casa (própria|da minha|dos meus)/i.test(String(m.texto || '')))) { ctx.perguntouAluguel = 1; return 'AINDA NÃO MANDE O BLOCO (regra PERGUNTE O ALUGUEL ANTES DA CONTA, Djhonata 27/11/2026): se ele perguntou a parcela, responda numa linha que a entrada parcelada fica em torno de R$ 1.500 por mês até a entrega, e na mesma mensagem pergunte: "E hoje tu paga aluguel ou mora com a família?". (se ele já disse que mora com os pais ou em casa própria, não pergunte: use a dor de sair de casa e siga). Nunca fuja da pergunta dele. Quando ele responder, chame simular_fluxo de novo com os mesmos valores; se o aluguel dele for menor que R$ 1.500, mande também parcela = o aluguel dele, para a parcela ficar igual ao que ele já paga. Na linha antes do bloco diga isso: "Dá pra deixar em R$ 1.300 por mês, igual ao aluguel de vocês hoje, e quando a casa ficar pronta o aluguel acaba."'; } } catch (e) { }
       // 28/11/2026 (Djhonata, teste da Tainara): entrada pequena = depois da dor do aluguel e do imóvel, convida para ver a conta no escritório com o cônjuge (uma vez por conversa; se ele insistir nos números, a próxima chamada manda o bloco)
-      try { const temE = (Number(entrada.sinal) || 0) + (Number(entrada.fgts) || 0) + (Number(entrada.carro) || 0); if (!ctx.dono && temE > 0 && r.entrada && temE < 0.6 * r.entrada && !ctx.conviteAntesConta) { ctx.conviteAntesConta = 1; return `NÃO MANDE O BLOCO AGORA (regra CONVIDAR ANTES DA CONTA, Djhonata 28/11/2026): o cliente tem ${brl(temE)} e a entrada deste é ${brl(r.entrada)}; mandar a conta inteira pelo WhatsApp assusta e ele some. Em 2 ou 3 linhas curtas: (1) se ainda não usou, a dor do aluguel ("são uns R$ X por ano que vão embora"); (2) que dá para fechar a conta com o que ele tem, ajustando prazo, parcelas depois das chaves e o subsídio da Caixa, e que isso a gente monta junto no escritório, com o cônjuge (ou quem decide junto); (3) dois horários concretos dentro do que ele disse que pode (consulte agenda_visita). Não diga valores de parcela que você não calculou. Se ele insistir em ver os números antes, chame simular_fluxo de novo e aí mande o bloco.`; } } catch (e) { }
+      try { const temE = (Number(entrada.sinal) || 0) + (Number(entrada.fgts) || 0) + (Number(entrada.carro) || 0); if (!ctx.dono && temE > 0 && r.entrada && temE < 0.6 * r.entrada && !ctx.conviteAntesConta) { ctx.conviteAntesConta = 1; return `NÃO MANDE O BLOCO AGORA (regra CONVIDAR ANTES DA CONTA, Djhonata 28/11/2026): o cliente tem ${brl(temE)} e a entrada deste é ${brl(r.entrada)}; mandar a conta inteira pelo WhatsApp assusta e ele some. Em 2 ou 3 linhas curtas: (1) se ainda não usou, a dor do aluguel ("são uns R$ X por ano que vão embora"); (2) que dá para fechar a conta com o que ele tem, ajustando prazo e parcelas (nunca conte subsídio antes da aprovação da Caixa), e que isso a gente monta junto no escritório, com o cônjuge (ou quem decide junto); (3) dois horários concretos dentro do que ele disse que pode (consulte agenda_visita). Não diga valores de parcela que você não calculou. Se ele insistir em ver os números antes, chame simular_fluxo de novo e aí mande o bloco.`; } } catch (e) { }
       ctx.notas.push('[simulação montada: ' + r.resumo + ']');
       log('simulação', ctx.telefone || ctx.jid, r.resumo);
       // Memória da simulação nesta conversa (12/11/2026): o bloco completo vai UMA vez por imóvel; depois dele, uma pergunta aberta (13/11/2026) e, nos ajustes, uma pergunta por vez.
@@ -1410,11 +1410,22 @@ function acharCitada(jid, alvo) {
   }
   return m ? { key: { remoteJid: jid, id: m.id, fromMe: false }, message: { conversation: String(m.texto).slice(0, 1000) } } : null;
 }
+// 30/11/2026 (check-up dos atendimentos): a assistente chamou cliente pelo bairro ("Jardim Iririú, uma correção...") e mandou frase começando com vírgula (", e contigo?") quando não sabia o nome. Tira o vocativo errado.
+const BAIRROS_VOC = ['Jardim Iririú','Jardim Iririu','Iririú','Iririu','Comasa','Aventureiro','Boa Vista','Espinheiros','Jardim Paraíso','Jardim Paraiso','Vila Nova','Adhemar Garcia','Fátima','Fatima','Parque Guarani','Petrópolis','Petropolis','Saguaçu','Saguacu','Costa e Silva','Floresta','Itaum','Guanabara','Bucarein','Centro','Glória','Gloria','América','America','Pirabeiraba','Rio Bonito','Morro do Meio','Paranaguamirim','Ulysses Guimarães','Jarivatuba','Zona Industrial Tupy'];
+function semVocativoErrado(t) {
+  let x = String(t || '');
+  const nb = (v) => String(v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const m = /^((?:Oi|Olá|Ola|Bom dia|Boa tarde|Boa noite)[,!]?\s+)?([A-ZÀ-Ú][\wÀ-ú]*(?:\s+(?:d[eao]s?\s+)?[A-ZÀ-Ú][\wÀ-ú]*){0,3})\s*[,!]\s+(?=[a-zà-ú])/.exec(x);
+  if (m && BAIRROS_VOC.some((b) => nb(b) === nb(m[2]))) { const saud = m[1] ? m[1].replace(/[,!]?\s+$/, '') + ', ' : ''; let resto = x.slice(m[0].length); if (!saud) resto = resto.replace(/^(\S)/, (c) => c.toUpperCase()); x = saud + resto; }
+  x = x.replace(/^\s*[,;.]\s*/, '');
+  if (x !== t) x = x.replace(/^([a-zà-ú])/, (c) => c.toUpperCase());
+  return x;
+}
 async function enviarTexto(jid, texto, autor = 'ia', extra) {
   if (!sock || !conectado || !String(texto || '').trim()) return null;
   let citada = null; { const mc = RE_CITA.exec(String(texto)); if (mc) { try { citada = acharCitada(jid, mc[1]); } catch (e) { } } texto = String(texto).replace(new RegExp(RE_CITA.source, 'gi'), '').replace(/^\s+/, ''); }
   if (!String(texto || '').trim()) return null;
-  if (autor === 'ia') texto = semDiminutivo(semJoinha(texto));
+  if (autor === 'ia') texto = semVocativoErrado(semDiminutivo(semJoinha(texto)));
   try { await guardaEnvio(jid, autor, texto, 'text'); } catch (e) { log('envio barrado', jid, e.message); return null; }
   const r = citada ? await sock.sendMessage(jid, { text: String(texto).trim() }, { quoted: citada }) : await sock.sendMessage(jid, { text: String(texto).trim() });
   const id = lembrarEnvio(r);
