@@ -5333,6 +5333,51 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           }
           return json(res, ensaio);
         }
+        else if (ac === 'messenger') {   // 30/11/2026 (Djhonata): cliente do Marketplace atendido no Messenger com o mesmo cérebro e as mesmas regras do WhatsApp. texto = JSON {id, nome, anuncio, telefone, msgs:[{de:'cliente'|'eu', texto}]}; {id, ver:true} devolve o andamento
+          let p = {}; try { p = JSON.parse(String(b.texto || '{}')) || {}; } catch (e) { }
+          const G = global.__msgr = global.__msgr || {}; const id = String(p.id || '').replace(/[^\w-]/g, '').slice(0, 60);
+          if (!id) return json(res, { erro: 'falta id' }, 400);
+          if (p.ver || !Array.isArray(p.msgs)) return json(res, G[id] || { nada: true });
+          if (G[id] && G[id].rodando) return json(res, { erro: 'já está respondendo esta conversa' }, 409);
+          const msgs = p.msgs.filter(m => m && String(m.texto || '').trim()).slice(-60);
+          if (!msgs.length || msgs[msgs.length - 1].de !== 'cliente') return json(res, { ok: true, nada: true, motivo: 'a última mensagem não é do cliente' });
+          let tel = String(p.telefone || '').replace(/\D/g, '');
+          if (!tel) for (const m of msgs) if (m.de === 'cliente') { const x = /(?:\+?55)?\s*\(?(\d{2})\)?\s*(9?\d{4})[-.\s]?(\d{4})\b/.exec(String(m.texto)); if (x) tel = x[1] + x[2] + x[3]; }
+          if (tel.length > 11 && tel.startsWith('55')) tel = tel.slice(2);
+          const okTel = tel.length === 10 || tel.length === 11, nome = String(p.nome || '').slice(0, 60);
+          const jid = okTel ? '55' + tel + '@s.whatsapp.net' : 'msgr' + id + '@messenger';
+          const ctx = { jid, telefone: okTel ? '55' + tel : '', nome, dono: false, notas: [], audioAgora: false, rotina: '', veioAnuncio: true, canal: 'messenger', ensaio: !okTel };
+          const job = G[id] = { rodando: true, inicio: Date.now(), respostas: [], ferramentas: [], telefone: okTel ? tel : '' };
+          (async () => {
+            const cab = '[CANAL: MESSENGER] Cliente chamou pelo Messenger do Facebook, pelo anúncio do Marketplace: ' + String(p.anuncio || 'imóvel não identificado').slice(0, 300) + '. Nome no Facebook: ' + nome + '. ' + (okTel ? 'Telefone informado: ' + tel + '.' : 'Sem telefone.') + '\n\n';
+            const messages = [];
+            for (const m of msgs) { const role = m.de === 'cliente' ? 'user' : 'assistant', t = String(m.texto).slice(0, 3000), u = messages[messages.length - 1]; if (u && u.role === role) u.content[0].text += '\n' + t; else messages.push({ role, content: [{ type: 'text', text: t }] }); }
+            if (messages[0].role !== 'user') messages.unshift({ role: 'user', content: [{ type: 'text', text: '(início da conversa)' }] });
+            messages[0].content[0].text = cab + messages[0].content[0].text;
+            const system = sistema(ctx);
+            for (let volta = 0; volta < 9; volta++) {
+              const resp = await claude(system, messages, FERRAMENTAS);
+              job.custo = Math.round(((job.custo || 0) + custoUso(resp.usage || {})) * 1e4) / 1e4;
+              messages.push({ role: 'assistant', content: (resp.content || []).length ? resp.content : [{ type: 'text', text: '(sem resposta)' }] });
+              const resultados = [];
+              for (const bl of resp.content || []) {
+                if (bl.type === 'text') { let t = tirarMarcacao(bl.text || ''); try { if (t && !/📋/.test(t)) t = revisorFixo(t, true).texto; } catch (e) { } t = String(t || '').replace(/\[\[tts:\s*([\s\S]*?)\]\]/g, '$1').trim(); if (t && !/^NO_REPLY\b/.test(t)) for (const parte of t.split(/\n-{3,}\n/)) if (parte.trim()) job.respostas.push(parte.trim()); }
+                else if (bl.type === 'tool_use') {
+                  const en = bl.input || {}; let r;
+                  if (bl.name === 'enviar_arquivo' || bl.name === 'mandar_ao_cliente') r = 'No Messenger não vai vídeo, foto nem áudio: as fotos estão no anúncio. Descreva em texto, em 2 linhas, e siga a conversa.';
+                  else if (!okTel && ((bl.name === 'agenda_visita' && !/consult|livre|ver/i.test(String(en.acao || ''))) || (bl.name === 'registrar_crm' && /visita/i.test(String(en.novoStatus || ''))))) r = 'FALTA O TELEFONE: no Messenger, peça "Me passa teu telefone com DDD pra eu deixar teu horário reservado?" e só marque depois que ele passar. Não confirme a visita ainda.';
+                  else if (okTel) r = await executar(bl.name, en, ctx);
+                  else r = await ensaioFerramenta(bl.name, en, ctx);
+                  job.ferramentas.push(bl.name + ' ' + JSON.stringify(en).slice(0, 200) + ' => ' + String(r).slice(0, 200));
+                  resultados.push({ type: 'tool_result', tool_use_id: bl.id, content: String(r).slice(0, 20000) });
+                }
+              }
+              if (!resultados.length) break;
+              messages.push({ role: 'user', content: resultados });
+            }
+          })().catch(e => { job.erro = e.message; log('messenger', e.message); }).finally(() => { job.rodando = false; job.fim = Date.now(); });
+          return json(res, { ok: true, comecou: true, telefone: okTel ? tel : '' });
+        }
         else if (ac === 'regras_consolidar') {   // texto = JSON {comecar:true} faz a versão de teste; {aplicar:true} põe no ar (com cópia); {desfazer:true} volta a cópia; {ver:'trecho'} procura na versão de teste; sem nada: andamento
           let p = {}; try { p = JSON.parse(String(b.texto || '{}')) || {}; } catch (e) { }
           const f = 'MELHORIAS-APROVADAS.md', teste = path.join(REGRAS_TESTE, f), dia = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10), copia = 'MELHORIAS-APROVADAS-backup-consolidacao-' + dia + '.md';
