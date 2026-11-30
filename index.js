@@ -1950,12 +1950,7 @@ async function revisarSaida(f, t) {
       t = String(t).replace(/(quem (?:te )?atende) (?:sou eu(?: mesm[oa])?|[ée] (?:eu|comigo)(?: mesm[oa])?)/gi, '$1 é o próprio Djhonata');
       const l = lerEsp(f.jid), fala = []; for (let i = l.length - 1; i >= 0 && fala.length < 4; i--) { const m = l[i]; if (m.autor === 'aviso' || m.tipo === 'reacao') continue; if (m.autor === 'cliente') fala.push(String(m.texto || '')); else break; }   // 24/11/2026: o texto do áudio transcrito está em m.texto (m.transc é só a marca)
       const cli = semAcento(fala.join(' ').toLowerCase());
-      // 30/11/2026 (teste da cliente simulada Simone): "vou ver com meu marido" vira convite pros dois, perguntando o dia (sem empurrar horário), e não "que dia eu te chamo?"
-      const ehConj = cli && /\b(marido|esposa|esposo|mulher|namorad[oa]|noiv[oa]|companheir[oa]|meu bem|ele que decide|ela que decide)\b/.test(cli) && /\b(vou ver|vou falar|vou conversar|vejo com|ver com|falar com|conversar com|mostrar pr|te falo|te retorno|te aviso|decide)/.test(cli) && !/\?|que horas|qual horario|horario|sabado|domingo|segunda|terca|quarta|quinta|sexta|amanha|hoje/.test(cli);
-      if (ehConj && !/\b(junto|os dois|voces dois|pros dois|para os dois)\b/.test(semAcento(String(t).toLowerCase()))) {
-        const quem = /\b(esposa|mulher|namorada|noiva|companheira|ela que decide)\b/.test(cli) ? 'ela' : 'ele';
-        t = 'Show ✅ Traz ' + quem + ' junto, que eu mostro o projeto e a conta pros dois de uma vez. Que dia fica bom pra vocês, sábado de manhã ou algum dia depois do trabalho?'; log('revisor: vai ver com o cônjuge, convite pros dois (30/11/2026)', f.telefone || f.jid);
-      } else if (cli && /\b(vou ver com|vou falar com|vou conversar com|vejo com|vou ver aqui e|te retorno|te dou um retorno|te dou retorno|te aviso|te falo|retorno pra voce|retorno para voce)/.test(cli) && !/\?|que horas|qual horario|horario/.test(cli) && /\b\d{1,2}h\b|\bas \d{1,2}\b/.test(semAcento(String(t).toLowerCase()))) {
+      if (cli && /\b(vou ver com|vou falar com|vou conversar com|vejo com|vou ver aqui e|te retorno|te dou um retorno|te dou retorno|te aviso|te falo|retorno pra voce|retorno para voce)/.test(cli) && !/\?|que horas|qual horario|horario/.test(cli) && /\b\d{1,2}h\b|\bas \d{1,2}\b/.test(semAcento(String(t).toLowerCase()))) {
         t = 'Combinado ✅ Que dia eu te chamo pra saber o que vocês acharam?'; log('revisor: cliente vai dar retorno, horário segurado (27/11/2026: pergunta quando chamar)', f.telefone || f.jid);
       }
       // 24/11/2026 (Djhonata, caso Joseane: "esse valor dá pra fazer direto com a construtora?"): pergunta sobre o PAGAMENTO do imóvel. Direto com a
