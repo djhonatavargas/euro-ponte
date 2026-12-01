@@ -3510,6 +3510,7 @@ O QUE FAZER
 - "desistiu": o cliente disse claramente que não quer mais, que já comprou (com outro corretor, imobiliária ou construtora), pediu para não receber mais mensagens, ou adiou ("agora não", "vou deixar para frente", "sem condições no momento"). Não escreva mensagem.
 - "sem_perfil": pelas regras SEM PERFIL AGORA e TERRENO E PERMUTA (renda bruta somada abaixo de R$ 4 mil, só consegue pagar uns R$ 500 por mês, quer imóvel fora de Joinville, ou só quer vender terreno/imóvel sem permuta). Só use se isso estiver dito na conversa ou no CRM. Não escreva mensagem.
 - "nao_cliente": é corretor, construtor, fornecedor, contato pessoal, ou a conversa não é sobre comprar imóvel. Não escreva mensagem.
+- IMPORTANTE (Djhonata, 01/12/2026): cliente que só parou de responder, nunca respondeu, respondeu só a primeira mensagem ou "não demonstrou interesse" NÃO é "desistiu": é "enviar". "desistiu" só quando o PRÓPRIO cliente escreveu que não quer, que comprou ou que adiou.
 - "enviar": nos outros casos.
 2) Se for "enviar", escreva UMA mensagem de WhatsApp curta (no máximo 3 frases), na voz do Djhonata, em primeira pessoa, retomando de onde parou, com o gancho que mais pode converter este cliente:
  REGRA PRINCIPAL (23/11/2026, Djhonata; caso Nilza): se o cliente demonstrou interesse num imóvel que já recebeu (achou bom, perguntou do financiamento, da entrada ou da visita desse imóvel) e não disse que desistiu dele, a mensagem é sobre ESSE imóvel: retome de onde parou (a dúvida dele, a conta ou o dia de vir), pelo gancho c). NÃO ofereça outro imóvel, para não confundir o cliente. Imóvel novo (gancho a) é só para quem não demonstrou interesse em nenhum, ou disse que não gostou do que recebeu. Se o que travou foi o horário (trabalha direto, não sabia se conseguia vir), pergunte que horas ele sai do trabalho, para você ver um horário depois disso; não afirme nada sobre o horário de trabalho dele que ele não disse. Nunca repita dias ou horários oferecidos antes na conversa: eles já passaram (24/11/2026: o follow-up do Fabricio ofereceu de novo "quarta, dia 18" e "quinta, dia 19" uma semana depois). Para convidar, pergunte qual dia da semana fica melhor para ele vir.
@@ -3554,6 +3555,7 @@ async function fuGerarUm(x) {
     } else {
       x.mensagem = ''; x.status = dec;
       if (semPerfil) { x.motivo = 'Sem perfil: ' + (x.motivo || ''); fuEvento(x, 'sem_perfil', 'Follow-up dos perdidos: ' + x.motivo); }
+      else if (dec === 'desistiu' && /(parou de responder|n[ãa]o respondeu|nunca respondeu|sem resposta|n[ãa]o demonstrou|sem interesse (demonstrado|manifestado|expresso|declarado)|n[ãa]o h[áa] (nenhum )?interesse|sumiu)/i.test(x.motivo || '')) { x.status = x.tent >= 3 ? 'erro' : 'fila'; x.erro = 'marcou desistiu sem o cliente dizer; gerando de novo'; }
       else if (dec === 'desistiu') fuEvento(x, 'sem_interesse', 'Follow-up dos perdidos: ' + (x.motivo || 'disse que não quer mais'));
     }
   } catch (e) {
