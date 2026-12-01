@@ -3685,7 +3685,8 @@ async function iniciarWhatsApp() {
     await carregarBaileys();
     const { state, saveCreds } = await useMultiFileAuthState(AUTH);
     let version;
-    try { version = (await fetchLatestBaileysVersion()).version; } catch (e) { }
+    try { const fw = BPICK && BPICK('fetchLatestWaWebVersion'); if (typeof fw === 'function') { const r = await fw({}); if (r && Array.isArray(r.version)) { version = r.version; log('versão do WhatsApp Web', version.join('.'), r.isLatest === false ? '(padrão)' : ''); } } } catch (e) { log('versão do WhatsApp Web falhou:', e.message); }
+    if (!version) try { version = (await fetchLatestBaileysVersion()).version; } catch (e) { }
     let s; try { s = makeWASocket({ version, auth: state, logger: pino({ level: 'warn' }, pino.destination({ dest: path.join(DADOS, 'baileys.log'), sync: false })), browser: Browsers.ubuntu('Euro Ponte'), markOnlineOnConnect: false, syncFullHistory: true,
       getMessage: async (key) => { try { const l = lerEsp(key.remoteJid); const x = l.find(y => y.id === key.id); return x && x.texto ? { conversation: x.texto } : undefined; } catch (e) { return undefined; } } });
     } catch (e) { if (BAILEYS_VERSAO.startsWith('baileys 7')) { voltarParaAntigo('erro ao criar a conexão: ' + e.message); iniciando = false; return iniciarWhatsApp(); } throw e; }
