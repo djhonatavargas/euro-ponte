@@ -4539,6 +4539,17 @@ const PAGINA_LOGIN = (erro) => `<!doctype html><meta charset=utf8><meta name=vie
 http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   try {
+    // ---- arquivo público temporário para o Instagram buscar o vídeo em qualidade original (01/12/2026) ----
+    // só arquivos de _ponte com nome post-<algo>-<16 hex>.mp4/jpg/png (o código aleatório no nome é a "senha")
+    if (u.pathname.startsWith('/pub/') && req.method === 'GET') {
+      const nomePub = path.basename(decodeURIComponent(u.pathname.slice(5)));
+      const absPub = path.join(CATALOGO, '_ponte', nomePub);
+      if (!/^post-[\w-]+-[a-f0-9]{16}\.(mp4|jpe?g|png)$/i.test(nomePub) || !fs.existsSync(absPub)) { res.writeHead(404); return res.end(); }
+      const st = fs.statSync(absPub); const tipoPub = /\.mp4$/i.test(nomePub) ? 'video/mp4' : /\.png$/i.test(nomePub) ? 'image/png' : 'image/jpeg';
+      const rg = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+      if (rg) { const ini = rg[1] ? Number(rg[1]) : 0; const fim = rg[2] ? Math.min(Number(rg[2]), st.size - 1) : st.size - 1; res.writeHead(206, { 'content-type': tipoPub, 'content-length': fim - ini + 1, 'content-range': `bytes ${ini}-${fim}/${st.size}`, 'accept-ranges': 'bytes' }); return fs.createReadStream(absPub, { start: ini, end: fim }).pipe(res); }
+      res.writeHead(200, { 'content-type': tipoPub, 'content-length': st.size, 'accept-ranges': 'bytes' }); return fs.createReadStream(absPub).pipe(res);
+    }
     // ---- catálogo (script do computador, com ?t=TOKEN) ----
     if (u.pathname === '/manifest' || u.pathname === '/arquivo') {
       if (!tokenOk(u)) { res.writeHead(403); return res.end('acesso negado'); }
@@ -4744,6 +4755,33 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           }
           salvarChats();
           return json(res, { dias, tels });
+        } else if (ac === 'pub_link') {   // 01/12/2026: link público do arquivo de _ponte (para o Instagram buscar em qualidade original)
+          let pp = {}; try { pp = JSON.parse(b.texto || '{}'); } catch (e) { }
+          const nomeL = path.basename(String(pp.arquivo || ''));
+          if (!/^post-[\w-]+-[a-f0-9]{16}\.(mp4|jpe?g|png)$/i.test(nomeL) || !fs.existsSync(path.join(CATALOGO, '_ponte', nomeL))) return json(res, { erro: 'arquivo não encontrado em _ponte (nome post-...-<16 hex>.mp4)' }, 404);
+          const hostL = req.headers['x-forwarded-host'] || req.headers.host; const protoL = req.headers['x-forwarded-proto'] || 'http';
+          return json(res, { ok: true, url: `${protoL}://${hostL}/pub/${encodeURIComponent(nomeL)}`, bytes: fs.statSync(path.join(CATALOGO, '_ponte', nomeL)).size });
+        } else if (ac === 'status_postar') {   // 01/12/2026 (Djhonata): status do WhatsApp com o arquivo ORIGINAL (sem compressão do navegador)
+          let ps = {}; try { ps = JSON.parse(b.texto || '{}'); } catch (e) { }
+          if (!sock || !conectado) return json(res, { erro: 'WhatsApp desconectado' }, 409);
+          const nomeS = path.basename(String(ps.arquivo || '')); const absS = path.join(CATALOGO, '_ponte', nomeS);
+          if (!/^post-[\w.-]+\.(mp4|jpe?g|png)$/i.test(nomeS) || !fs.existsSync(absS)) return json(res, { erro: 'arquivo não encontrado em _ponte: ' + nomeS }, 404);
+          const bloqS = lerBloqueados(); const setS = new Set();
+          if (ps.teste) setS.add(normal(DONO) + '@s.whatsapp.net');
+          else {
+            const dias = Number(ps.dias) || 90;
+            for (const c of Object.values(chats)) { const tel = normal((c && c.telefone) || ''); if (tel.length >= 12 && tel !== normal(DONO) && !bloqS.has(tel) && (c.ult || 0) > Date.now() - dias * 864e5) setS.add(tel + '@s.whatsapp.net'); }
+            setS.add(normal(DONO) + '@s.whatsapp.net');
+          }
+          const listaS = [...setS].slice(0, Number(ps.max) || 800);
+          const msgS = /\.mp4$/i.test(nomeS) ? { video: { url: absS }, mimetype: 'video/mp4', caption: String(ps.legenda || '') } : { image: { url: absS }, caption: String(ps.legenda || '') };
+          estado.statusPost = { nome: nomeS, contatos: listaS.length, em: Date.now(), situacao: 'enviando' }; salvarEstado();
+          sock.sendMessage('status@broadcast', msgS, { statusJidList: listaS, broadcast: true })
+            .then(r => { estado.statusPost.situacao = 'postado'; estado.statusPost.id = r && r.key && r.key.id; salvarEstado(); log('status postado', nomeS, listaS.length, 'contatos'); })
+            .catch(e => { estado.statusPost.situacao = 'erro: ' + e.message; salvarEstado(); log('status erro', e.message); });
+          return json(res, { ok: true, contatos: listaS.length, situacao: 'enviando (veja acao status_ver)' });
+        } else if (ac === 'status_ver') {
+          return json(res, { ok: true, status: estado.statusPost || null });
         } else if (ac === 'narrar') {   // fala com a voz do WhatsApp, sem fundo, em mp3 base64 (narração de vídeo)
           if (!ELEVEN_KEY) return json(res, { erro: 'sem chave da ElevenLabs' }, 409);
           const cfgN = vozCfg(); const limpoN = falaHumana(String(b.texto || '')).slice(0, 2500);
