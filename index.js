@@ -4356,7 +4356,7 @@ const CATS_ETQ = [   // espelho das colunas do CRM (status do cliente)
   { cat: 'novo', nome: 'Remarcar visita', re: /remarc/, cor: 2 },
   { cat: 'visita', nome: 'Visita marcada', re: /^visita|visita marc|agend/, cor: 3 },
   { cat: 'negociacao', nome: 'Em negociação', re: /negocia|import/, cor: 5 },
-  { cat: 'fechado', nome: 'Negócio fechado', re: /fechad|finaliz|comprou|pago/, cor: 8 },
+  { cat: 'fechado', nome: 'Negócio fechado', re: /^(?!.*(desist|outro)).*(fechad|finaliz|comprou|pago)/, cor: 8 },   // 01/12/2026 (caso Camila): "Desistiu / comprou com outro" não é venda
   { cat: 'pausado', nome: 'Pausado', re: /pausad/, cor: 9 },
   { cat: 'perdido', nome: 'Perdido', re: /perdid/, cor: 11 },
   { cat: 'desistiu', nome: 'Desistiu / comprou com outro', re: /desist/, cor: 13 },
