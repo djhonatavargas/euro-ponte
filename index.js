@@ -4740,6 +4740,16 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           }
           salvarChats();
           return json(res, { dias, tels });
+        } else if (ac === 'narrar') {   // fala com a voz do WhatsApp, sem fundo, em mp3 base64 (narração de vídeo)
+          if (!ELEVEN_KEY) return json(res, { erro: 'sem chave da ElevenLabs' }, 409);
+          const cfgN = vozCfg(); const limpoN = falaHumana(String(b.texto || '')).slice(0, 2500);
+          if (!limpoN) return json(res, { erro: 'texto vazio' }, 400);
+          const modeloN = cfgN.modelo || ELEVEN_MODELO; const corpoN = { text: cfgN.tag && /^eleven_v[34]/.test(modeloN) ? String(cfgN.tag).trim() + ' ' + limpoN : limpoN, model_id: modeloN };
+          const vsN = ajustesVoz(cfgN, modeloN); if (Object.keys(vsN).length) corpoN.voice_settings = vsN;
+          const rN = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(cfgN.voz || ELEVEN_VOZ)}?output_format=mp3_44100_128`, { method: 'POST', headers: { 'xi-api-key': ELEVEN_KEY, 'content-type': 'application/json' }, body: JSON.stringify(corpoN) });
+          if (!rN.ok) return json(res, { erro: 'ElevenLabs ' + rN.status + ' ' + (await rN.text()).slice(0, 200) }, 502);
+          const bufN = Buffer.from(await rN.arrayBuffer());
+          return json(res, { ok: true, modelo: modeloN, fala: limpoN, mp3: bufN.toString('base64') });
         } else if (ac === 'voz_info') {
           return json(res, { cfg: vozCfg(), padrao: VOZ_PADRAO, vozNova: estado.vozNova || null, teste: estado.vozTeste || null, clonagem: estado.vozClonagem || null, testando: testandoVoz, voz });
         } else if (ac === 'voz_teste') {   // manda as versões no WhatsApp do Djhonata (em segundo plano); texto = frase do teste ou JSON {fala, versoes}
