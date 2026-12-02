@@ -3873,7 +3873,7 @@ async function iniciarWhatsApp() {
         const mesmo = c && (atual === c.cat || (c.cat === 'corretor_euro' && atual === 'corretor') || (c.cat === 'corretor' && (estado.equipe || []).includes(t8)));
         const recenteMeu = [...meusRotulos.keys()].some(k => k.endsWith('|' + String(a.labelId)) && (k.startsWith(a.chatId) || (pn && k.startsWith(pn)) || (t8 && (chats[k.split('|')[0]] || {}).telefone && String(chats[k.split('|')[0]].telefone).endsWith(t8))) && Date.now() - meusRotulos.get(k) < 300e3);
         if (c && tel && !mesmo && !recenteMeu && !etiquetando.rodando) {
-          const NS = { corretor_euro: 'corretor', atendimento: 'atendimento', novo: 'remarcar', visita: 'visita_marcada', negociacao: 'negociacao', fechado: 'fechado', pausado: 'pausado', perdido: 'perdido', desistiu: 'desistiu', corretor: 'corretor', construtor: 'construtor', pessoal: 'pessoal' };
+          const NS = { corretor_euro: 'corretor', atendimento: 'atendimento', novo: 'remarcar', visita: 'visita_marcada', negociacao: 'negociacao', fechado: 'fechado', pausado: 'pausado', semperfil: 'sem_perfil', perdido: 'perdido', desistiu: 'desistiu', corretor: 'corretor', construtor: 'construtor', pessoal: 'pessoal' };
           fs.appendFileSync(path.join(DADOS, 'eventos-crm.jsonl'), JSON.stringify({ rid: 'et' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: new Date().toISOString(), telefone: formatoBR(tel), nome: (chats[a.chatId] || {}).nome || '', novoStatus: NS[c.cat], resultado: 'Etiqueta "' + (etq.labels[String(a.labelId)] || {}).nome + '" colocada no WhatsApp' }) + '\n');
           estado.crmStatus = estado.crmStatus || {}; estado.crmStatus[String(tel).replace(/\D/g, '').slice(-8)] = c.cat; salvarEstado();
           setTimeout(() => garantirEtiquetas().then(ids => definirEtiqueta(a.chatId, c.cat, ids)).catch(() => { }), 3000);   // tira a etiqueta de status antiga
@@ -3976,7 +3976,7 @@ function catArquivo(jid) {
   if (etqs.some(n => /corretor/.test(n))) return 'corretor';
   if (etqs.some(n => /capta|constru/.test(n))) return 'construtor';
   if (etqs.some(n => /pessoal/.test(n))) return 'pessoal';
-  if (s === 'perdido' || s === 'pausado') return 'perdido';
+  if (s === 'perdido' || s === 'pausado' || s === 'semperfil') return 'perdido';
   if (!s && agora - Math.max(uc || 0, c.ult || 0) > 7 * 864e5) return 'perdido';
   return '';
 }
@@ -4439,7 +4439,7 @@ async function classificarTudo(compradores, refazer, crm = {}) {
       else if (t.length === 8 && comp.has(t)) marca(jid, 'comprou', 'comprador no CRM');
       else if (s === 'fechado') marca(jid, 'comprou', 'negócio fechado no CRM');
       else if (s === 'corretor' || s === 'construtor' || s === 'pessoal') marca(jid, s, 'marcado no CRM');
-      else if (s === 'perdido' || s === 'desistiu' || s === 'pausado') marca(jid, 'perdido', 'CRM: ' + s);
+      else if (s === 'perdido' || s === 'desistiu' || s === 'pausado' || s === 'semperfil') marca(jid, 'perdido', 'CRM: ' + s);
       else if (s === 'visita' || s === 'negociacao') marca(jid, 'cliente', 'CRM: ' + (s === 'visita' ? 'visita marcada' : 'em negociação'));
       else if (s) marca(jid, recente ? 'cliente' : 'perdido', recente ? 'CRM: em atendimento' : 'CRM: sem conversa há +7 dias');
       else if (!recente) marca(jid, 'perdido', uc ? 'sem conversa há +7 dias' : 'nunca respondeu');
@@ -4473,6 +4473,7 @@ const CATS_ETQ = [   // espelho das colunas do CRM (status do cliente)
   { cat: 'visita', nome: 'Visita marcada', re: /^visita|visita marc|agend/, cor: 3 },
   { cat: 'negociacao', nome: 'Em negociação', re: /negocia|import/, cor: 5 },
   { cat: 'fechado', nome: 'Negócio fechado', re: /^(?!.*(desist|outro)).*(fechad|finaliz|comprou|pago)/, cor: 8 },   // 01/12/2026 (caso Camila): "Desistiu / comprou com outro" não é venda
+  { cat: 'semperfil', nome: 'Sem perfil', re: /sem perfil/, cor: 14 },   // 02/12/2026 (Djhonata): quem não tem perfil de compra tem etiqueta própria, não fica mais em "Pausado"
   { cat: 'pausado', nome: 'Pausado', re: /pausad/, cor: 9 },
   { cat: 'perdido', nome: 'Perdido', re: /perdid/, cor: 11 },
   { cat: 'desistiu', nome: 'Desistiu / comprou com outro', re: /desist/, cor: 13 },
@@ -4571,7 +4572,7 @@ async function aplicarEtiquetaStatus(jid, novoStatus) {
   // A assistente registrou um evento: a etiqueta da conversa acompanha o novo status do CRM.
   if (!sock || !conectado || !jid) return;
   const st = String(novoStatus || '').toLowerCase();
-  const cat = { atendimento: 'atendimento', visita_marcada: 'visita', visita: 'visita', negociacao: 'negociacao', remarcar: 'novo', pausado: 'pausado', sem_perfil: 'pausado', sem_interesse: 'desistiu', desistiu: 'desistiu' }[st];
+  const cat = { atendimento: 'atendimento', visita_marcada: 'visita', visita: 'visita', negociacao: 'negociacao', remarcar: 'novo', pausado: 'pausado', sem_perfil: 'semperfil', semperfil: 'semperfil', sem_interesse: 'desistiu', desistiu: 'desistiu' }[st];
   if (!cat) return;
   const t = String((chats[jid] || {}).telefone || pnDe(jid).split('@')[0] || '').replace(/\D/g, '').slice(-8);
   if (t) { estado.crmStatus = estado.crmStatus || {}; estado.crmStatus[t] = cat; salvarEstado(); }
