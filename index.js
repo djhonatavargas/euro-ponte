@@ -2201,6 +2201,22 @@ async function aoReceber(m, tipoUpsert) {
   const dono = telefone && normal(telefone) === normal(DONO);
   if (!dono && telefone && lerBloqueados().has(normal(telefone))) { log('bloqueado, ignorado', telefone); return; }
   if (autoResp && !dono) { log('resposta automática de conta comercial: não conta como conversa', telefone || jid); return; }
+  // 02/12/2026 (Djhonata, caso Cleia, Teixeira XIII apto 302): cliente que JÁ COMPROU não é atendido pela assistente.
+  // Sinais: contato salvo na agenda com o imóvel comprado ("Residencial X - Apto 302") ou o cliente dizendo que já comprou com ele.
+  // A assistente fica quieta nessa conversa e avisa o Djhonata uma vez; ele assume (ou escreve #bot para liberar).
+  if (!dono) {
+    const pnC = pnDe(jid), nomeAg = String(contatos[jid] || (pnC && contatos[pnC]) || '');
+    const salvoComprador = /\b(apto|ap|apartamento|unidade|un|casa|lote)\s*\.?\s*\d{1,4}\b/i.test(nomeAg) && /residencial|condom|edif|\bres\b|apto|\bap\b|unidade/i.test(nomeAg);
+    const disseQueComprou = /j[aá]\s+(comprei|compramos|fechei|fechamos)\b.{0,60}\b(com\s+(vc|voc[eê]|voc[eê]s|vcs|tu|ti|o\s+djhonata|o\s+vargas|a\s+euro))/i.test(texto || '');
+    if (salvoComprador || disseQueComprou) {
+      estado.pausas[jid] = Date.now() + 3650 * 864e5; filas.delete(jid);
+      if (!estado.jaComprouAvisado) estado.jaComprouAvisado = {};
+      const jaAvisou = estado.jaComprouAvisado[jid]; estado.jaComprouAvisado[jid] = Date.now(); salvarEstado(); emitir('chat', chatPublico(jid));
+      log('cliente que já comprou: assistente pausada nesta conversa', telefone || jid, salvoComprador ? 'contato salvo: ' + nomeAg : 'disse que já comprou');
+      if (!jaAvisou) Promise.resolve().then(() => enviarTexto(DONO + '@s.whatsapp.net', `⚠️ ${nomeAg || telefone || 'Um cliente'} ${salvoComprador ? 'está salvo na tua agenda como cliente que já comprou' : 'disse que já comprou contigo'} e mandou mensagem: "${String(texto || '[' + tipo + ']').slice(0, 160)}". Deixei a assistente quieta nessa conversa: responde tu. (Para liberar a assistente, escreve #bot na conversa.)`, 'aviso')).catch(() => { });
+      return;
+    }
+  }
   if (!dono) { try { fuClienteFalou(jid, telefone, ts); } catch (e) { } }
 
   let entrada = texto;
