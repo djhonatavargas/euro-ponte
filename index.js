@@ -2823,7 +2823,7 @@ async function responder(f) {
         if (!t || /^NO_REPLY\b/.test(t) || /^nada a fazer\W*$/i.test(t)) continue;
         if (segura3p) continue;
         // o Djhonata pode ter desligado a assistente nessa conversa enquanto ela pensava
-        if (!podeResponder(f.jid, f.telefone) && !ctx.autoTrava) { log('resposta descartada (pausada no meio)', f.jid); return; }
+        if (!f.dono && !podeResponder(f.jid, f.telefone) && !ctx.autoTrava) { log('resposta descartada (pausada no meio)', f.jid); return; }   // 02/12/2026: pedido do Djhonata no chat dele nunca é descartado
         // começou a digitar enquanto ela pensava: segura a resposta (uma vez) e responde quando ele terminar
         if (!f.dono && !f.rotina && !saida.length && !f.esperouDig && Date.now() - (digitandoCli.get(f.jid) || 0) < 15000) { f.esperouDig = true; f.adiado = true; const f2 = filas.get(f.jid); if (!f2) { f.timer = setTimeout(() => processar(f.jid).catch(e => log('erro processar', e.message)), 8000); filas.set(f.jid, f); } log('resposta segurada: o cliente está digitando', f.telefone || f.jid); return; }
         if (!f.dono && !f.rotina && !saida.length && ((lerEsp(f.jid).filter(m => m.autor === 'cliente').pop() || {}).ts || 0) > iniResp) { log('resposta adiada: o cliente escreveu enquanto ela pensava', f.telefone || f.jid); return; }
