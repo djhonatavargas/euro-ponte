@@ -2229,7 +2229,8 @@ async function aoReceber(m, tipoUpsert) {
       if (!estado.jaComprouAvisado) estado.jaComprouAvisado = {};
       const jaAvisou = estado.jaComprouAvisado[jid]; estado.jaComprouAvisado[jid] = Date.now(); salvarEstado(); emitir('chat', chatPublico(jid));
       log('cliente que já comprou: assistente pausada nesta conversa', telefone || jid, salvoComprador ? 'contato salvo: ' + nomeAg : disseQueComprou ? 'disse que já comprou' : 'etiqueta ou card de quem já comprou');
-      if (!jaAvisou) Promise.resolve().then(() => enviarTexto(DONO + '@s.whatsapp.net', `⚠️ ${nomeAg || telefone || 'Um cliente'} ${salvoComprador ? 'está salvo na tua agenda como cliente que já comprou' : disseQueComprou ? 'disse que já comprou contigo' : 'está marcado como "Já comprou" / "Desistiu"'} e mandou mensagem: "${String(texto || '[' + tipo + ']').slice(0, 160)}". Deixei a assistente quieta nessa conversa: responde tu. (Ela só volta a atender se tu tirar a etiqueta e mudar o card no CRM.)`, 'aviso')).catch(() => { });
+      // 02/12/2026 (Djhonata): não avisar no WhatsApp pessoal; ele vê pela etiqueta e pelo painel
+
       return;
     }
   }
