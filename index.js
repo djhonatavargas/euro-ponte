@@ -1947,6 +1947,46 @@ function retornoDaFrase(t, agora) {
   if (new Date(n.getTime() + d * 864e5).getDay() === 0) d += 1;   // domingo não chama
   return dia(d) + 'T' + String(h).padStart(2, '0') + ':' + String(mi).padStart(2, '0');
 }
+// 02/12/2026 (Djhonata, caso Denis; pedido repetido muitas vezes): nada de devolver ao cliente o que ele acabou de dizer
+// ("Show, Denis! Então você quer comprar em Joinville e vem em janeiro para pesquisar."). Ninguém fala assim: vai direto ao que interessa.
+// Sai a frase de eco (as duas primeiras de cada parágrafo); confirmação de dia e hora fica.
+const ECO_ST = new Set(['voce', 'voces', 'quer', 'querem', 'para', 'pela', 'pelo', 'com', 'sem', 'uma', 'umas', 'uns', 'mais', 'isso', 'esse', 'essa', 'este', 'esta', 'entao', 'aqui', 'agora', 'ainda', 'tambem', 'sobre', 'como', 'onde', 'quando', 'muito', 'bem', 'nao', 'tem', 'ter', 'vai', 'vem', 'show', 'legal', 'perfeito', 'otimo', 'beleza', 'certo', 'entendi', 'claro', 'ficou', 'seja', 'denis']);
+const ECO_ABRE = /^(?:(?:show|perfeito|[oó]timo|beleza|legal|que legal|ah|ok|certo|maravilha|bacana|boa|massa)(?![\p{L}])[^.!?\n]{0,25}?[!,.]\s*)?(?:ent[aã]o|ou seja|pelo que entendi|resumindo|quer dizer(?: que)?)\s+(?:voc[eê]s?|tu|vc)(?![\p{L}])/iu;
+const ECO_INTERJ = /^(?:show|perfeito|[oó]timo|beleza|legal|que legal|ah|ok|certo|maravilha|bacana|boa|massa)(?![\p{L}])[^.!?\n]{0,25}[!.]\s*$/iu;
+function tiraEco(f, t) {
+  try {
+    if (!t || /📋/.test(t)) return t;
+    const pal = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').match(/[a-z]{3,}/g) || [];
+    const cli = (typeof lerEsp === 'function' ? lerEsp(f.jid) : []).slice(-14).filter(m => m && m.autor === 'cliente' && m.texto && Date.now() - Number(m.ts || 0) < 3 * 3600e3).map(m => m.texto).join(' ');
+    if (!cli) return t;
+    const base = new Set(pal(cli).filter(w => w.length >= 4).map(w => w.slice(0, 5)));
+    let mudou = false;
+    const limpa = (txt) => String(txt).split('\n').map(par => {
+      const fr = par.match(/[^.!?]+[.!?]+[^\p{L}\p{N}]*|[^.!?]+$/gu) || [par];
+      const out = [];
+      fr.forEach((s, k) => {
+        const z = s.trim();
+        if (k < 2 && z && !/\?/.test(z) && !/\b\d{1,2}\s*h\b|\bdia\s+\d|\d{1,2}:\d{2}/i.test(z)) {
+          const ws = pal(z).filter(w => w.length >= 4 && !ECO_ST.has(w));
+          const hit = ws.filter(w => base.has(w.slice(0, 5))).length;
+          if (ECO_ABRE.test(z) || (ws.length >= 3 && hit / ws.length >= 0.6 && /(?<![\p{L}])(?:voc[eê]s?|tu|vc)(?![\p{L}])/iu.test(z))) {
+            mudou = true; if (out.length && ECO_INTERJ.test(out[out.length - 1].trim())) out.pop(); return;
+          }
+        }
+        out.push(s);
+      });
+      return out.join('');
+    }).join('\n');
+    let y = /\[\[tts:/.test(t) ? String(t).replace(/(\[\[tts:)([\s\S]*?)(\]\])/g, (m, a, meio, z) => a + limpa(meio) + z) : limpa(t);
+    if (!mudou) return t;
+    y = y.replace(/^\s+/, '').replace(/\n{3,}/g, '\n\n');
+    if (y.replace(/\[\[tts:|\]\]/g, '').trim().length < 8) return t;
+    y = y.replace(/^(\[\[tts:\s*)?(\p{Ll})/u, (m, a, l) => (a || '') + l.toUpperCase());
+    log('revisor: eco do cliente tirado', f.telefone || f.jid);
+    try { estado.revisor = estado.revisor || {}; const dia = agoraSP().toISOString().slice(0, 10); const d = estado.revisor[dia] = estado.revisor[dia] || {}; d['eco do cliente'] = (d['eco do cliente'] || 0) + 1; } catch (e) { }
+    return y;
+  } catch (e) { return t; }
+}
 async function revisarSaida(f, t) {
   try {
     if (!t || f.dono) return t;
@@ -1985,6 +2025,7 @@ async function revisarSaida(f, t) {
     try { for (let k = 0; k < 3; k++) { const mm = /já passou \(([^)]+)\)/.exec(problemaNoRascunho(t) || ''); if (!mm) break; const esc = mm[1].replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&'); const sem = String(t).replace(new RegExp('[^.!?\\n]*' + esc + '[^.!?\\n]*[.!?]*[ \\t]*', 'g'), ''); if (sem === t || sem.trim().length < 8) break; t = sem.trimEnd(); if (!/\?/.test(t)) t += ' Qual dia da semana fica melhor pra ti?'; log('revisor: dia que já passou tirado', f.telefone || f.jid, mm[1]); } } catch (e) { }
     t = tiraCorrecao(t);
     if (/📋/.test(t)) return t;
+    t = tiraEco(f, t);
     const ja = jaFalouCom(f.jid), conversando = !!(ja && Date.now() - (ja.ts || 0) < 6 * 3600e3);
     const r = revisorFixo(t, conversando); let novo = r.texto; const feitos = r.feitos.slice();
     if (rvPerguntas(novo) >= 2) {
