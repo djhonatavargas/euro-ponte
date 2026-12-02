@@ -2208,12 +2208,15 @@ async function aoReceber(m, tipoUpsert) {
     const pnC = pnDe(jid), nomeAg = String(contatos[jid] || (pnC && contatos[pnC]) || '');
     const salvoComprador = /\b(apto|ap|apartamento|unidade|un|casa|lote)\s*\.?\s*\d{1,4}\b/i.test(nomeAg) && /residencial|condom|edif|\bres\b|apto|\bap\b|unidade/i.test(nomeAg);
     const disseQueComprou = /j[aá]\s+(comprei|compramos|fechei|fechamos)\b.{0,60}\b(com\s+(vc|voc[eê]|voc[eê]s|vcs|tu|ti|o\s+djhonata|o\s+vargas|a\s+euro))/i.test(texto || '');
-    if (salvoComprador || disseQueComprou) {
+    // etiqueta "Já comprou" ou "Desistiu / comprou com outro" no WhatsApp, ou card do CRM em Negócio fechado/Desistiu: vale na hora, sem esperar a trava do CRM
+    const t8C = String(telefone || '').replace(/\D/g, '').slice(-8), stC = (estado.crmStatus || {})[t8C] || '';
+    const etqComprou = etiquetasDe(jid).some(e => /j[aá]\s*comprou|desist|comprou com outro/i.test(String(e.nome || ''))) || stC === 'fechado' || stC === 'desistiu';
+    if (salvoComprador || disseQueComprou || etqComprou) {
       estado.pausas[jid] = Date.now() + 3650 * 864e5; filas.delete(jid);
       if (!estado.jaComprouAvisado) estado.jaComprouAvisado = {};
       const jaAvisou = estado.jaComprouAvisado[jid]; estado.jaComprouAvisado[jid] = Date.now(); salvarEstado(); emitir('chat', chatPublico(jid));
-      log('cliente que já comprou: assistente pausada nesta conversa', telefone || jid, salvoComprador ? 'contato salvo: ' + nomeAg : 'disse que já comprou');
-      if (!jaAvisou) Promise.resolve().then(() => enviarTexto(DONO + '@s.whatsapp.net', `⚠️ ${nomeAg || telefone || 'Um cliente'} ${salvoComprador ? 'está salvo na tua agenda como cliente que já comprou' : 'disse que já comprou contigo'} e mandou mensagem: "${String(texto || '[' + tipo + ']').slice(0, 160)}". Deixei a assistente quieta nessa conversa: responde tu. (Para liberar a assistente, escreve #bot na conversa.)`, 'aviso')).catch(() => { });
+      log('cliente que já comprou: assistente pausada nesta conversa', telefone || jid, salvoComprador ? 'contato salvo: ' + nomeAg : disseQueComprou ? 'disse que já comprou' : 'etiqueta ou card de quem já comprou');
+      if (!jaAvisou) Promise.resolve().then(() => enviarTexto(DONO + '@s.whatsapp.net', `⚠️ ${nomeAg || telefone || 'Um cliente'} ${salvoComprador ? 'está salvo na tua agenda como cliente que já comprou' : disseQueComprou ? 'disse que já comprou contigo' : 'está marcado como "Já comprou" / "Desistiu"'} e mandou mensagem: "${String(texto || '[' + tipo + ']').slice(0, 160)}". Deixei a assistente quieta nessa conversa: responde tu. (Para liberar a assistente, escreve #bot na conversa.)`, 'aviso')).catch(() => { });
       return;
     }
   }
