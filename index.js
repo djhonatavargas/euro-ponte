@@ -5558,7 +5558,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
         }
         else if (ac === 'log') {
           let t = ''; try { t = fs.readFileSync(path.join(DADOS, 'ponte.log'), 'utf8'); } catch (e) { }
-          return json(res, { log: t.split('\n').slice(-60).join('\n') });
+          let o = {}; try { o = JSON.parse(b.texto || '{}') || {}; } catch (e) { } let L = t.split('\n'); if (o.filtro) { let re = null; try { re = new RegExp(String(o.filtro), 'i'); } catch (e) { } if (re) L = L.filter(x => re.test(x)); } const nL = Math.min(Math.max(Number(o.limite) || 60, 1), 800); return json(res, { log: L.slice(-nL).join('\n') });
         }
         const verArq = ac === 'ver' && b.texto === 'arquivados';
         const todos = Object.keys(chats).map(chatPublico);
