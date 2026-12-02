@@ -4500,7 +4500,7 @@ async function etiquetarTudo() {
   const lista = [...Object.keys(chats), ...comEtq].filter(j => catEtiqueta(j));
   if (comEtq.length) log('etiquetar: contatos só com Corretor 1/2', comEtq.length);
   Object.assign(etiquetando, { rodando: true, feitos: 0, total: lista.length });
-  try { for (const jid of lista) { if (!sock || !conectado) break; try { await definirEtiqueta(jid, catEtiqueta(jid), ids); } catch (e) { log('etiquetar', jid, e.message); } etiquetando.feitos++; await dorme(700);   // 02/12/2026: devagar, para o WhatsApp não limitar o número } }
+  try { for (const jid of lista) { if (!sock || !conectado) break; try { await definirEtiqueta(jid, catEtiqueta(jid), ids); } catch (e) { log('etiquetar', jid, e.message); } etiquetando.feitos++; await dorme(700); /* 02/12/2026: devagar, para o WhatsApp não limitar o número */ } }
   finally { etiquetando.rodando = false; log('etiquetas aplicadas', etiquetando.feitos, 'conversas'); }
 }
 async function aplicarEtiquetaStatus(jid, novoStatus) {
