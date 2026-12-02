@@ -1947,6 +1947,28 @@ function retornoDaFrase(t, agora) {
   if (new Date(n.getTime() + d * 864e5).getDay() === 0) d += 1;   // domingo não chama
   return dia(d) + 'T' + String(h).padStart(2, '0') + ':' + String(mi).padStart(2, '0');
 }
+// 02/12/2026 (Djhonata; caso de 01/12, 11:23 a 15:40): o WhatsApp ficou conectado, mandando follow-up, mas sem receber nenhuma mensagem por 4 horas;
+// só voltou quando o QR foi lido de novo. Vigia: das 8h às 21h, se nada chegar (nem status, nem grupo) por 35 min com o WhatsApp conectado, reconecta sozinho.
+// Se depois de 3 reconexões seguidas continuar sem receber (mais de 1h30), avisa o Djhonata no WhatsApp pessoal, no máximo uma vez por dia (ele pediu esse aviso).
+let vigiaUlt = Date.now(), vigiaSeguidas = 0, vigiaAvisoDia = '';
+function vigiaRecebeu() { vigiaUlt = Date.now(); vigiaSeguidas = 0; }
+setInterval(() => {
+  try {
+    if (!conectado || !sock) { vigiaUlt = Date.now(); return; }
+    const h = agoraSP().getUTCHours(); if (h < 8 || h >= 21) { vigiaUlt = Date.now(); vigiaSeguidas = 0; return; }
+    if (conectadoDesde && Date.now() - conectadoDesde < 15 * 60e3) return;
+    const min = Math.round((Date.now() - vigiaUlt) / 60e3); if (min < 35) return;
+    vigiaSeguidas++; vigiaUlt = Date.now();
+    log('vigia: nada recebido há', min, 'min com o WhatsApp conectado; reconectando (' + vigiaSeguidas + 'ª vez seguida)');
+    const dia = agoraSP().toISOString().slice(0, 10);
+    if (vigiaSeguidas >= 3 && vigiaAvisoDia !== dia) {
+      vigiaAvisoDia = dia;
+      try { Promise.resolve(enviarTexto(DONO + '@s.whatsapp.net', '⚠️ O WhatsApp da Euro está conectado, mas não recebe mensagens há mais de 1h30, e a assistente está parada. Abre o painel, desconecta e lê o QR de novo.', 'aviso')).catch(() => { }); } catch (e) { }
+      log('vigia: avisei o Djhonata (assistente sem receber mensagens)');
+    }
+    const s0 = sock; setTimeout(() => { try { if (sock === s0) s0.end(new Error('vigia: sem receber mensagens')); } catch (e) { log('vigia erro', e && e.message); } }, 4000);
+  } catch (e) { }
+}, 5 * 60e3);
 // 02/12/2026 (Djhonata, caso Denis; pedido repetido muitas vezes): nada de devolver ao cliente o que ele acabou de dizer
 // ("Show, Denis! Então você quer comprar em Joinville e vem em janeiro para pesquisar."). Ninguém fala assim: vai direto ao que interessa.
 // Sai a frase de eco (as duas primeiras de cada parágrafo); confirmação de dia e hora fica.
@@ -3823,7 +3845,7 @@ async function iniciarWhatsApp() {
     // 27/11/2026 (Djhonata: "consegue ver os 3 pontinhos?"): guarda quando o cliente está digitando ou gravando áudio
     s.ev.on('presence.update', ({ id, presences }) => { try { for (const [k, p] of Object.entries(presences || {})) { const st = p && p.lastKnownPresence; for (const j of new Set([id, k].filter(Boolean))) { if (st === 'composing' || st === 'recording') digitandoCli.set(j, Date.now()); else if (st === 'paused' || st === 'available' || st === 'unavailable') digitandoCli.delete(j); } } } catch (e) { } });
     s.ev.on('messages.upsert', async ({ messages, type }) => {
-      for (const m of messages) { try { await aoReceber(m, type); } catch (e) { log('erro mensagem', e.message); } }
+      for (const m of messages) { try { if (m && m.key && !m.key.fromMe) vigiaRecebeu(); } catch (e) { } try { await aoReceber(m, type); } catch (e) { log('erro mensagem', e.message); } }
     });
     // histórico recente que o WhatsApp manda ao conectar: só vai para o espelho
     s.ev.on('messaging-history.set', async ({ chats: lista, messages, contacts, syncType, progress }) => {
@@ -5288,10 +5310,12 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
         }
         else if (ac === 'regras_trocar') {   // troca trechos exatos de um arquivo de regras: texto = JSON { assunto, pares: [[antigo, novo], ...] }; cada trecho precisa aparecer 1 vez. Só grava com on = sim (sem isso, só diz o que trocaria). Guarda cópia antes.
           const arq = ARQS_REGRAS.includes(b.jid) ? b.jid : 'REGRAS-ATENDIMENTO.md', abs = path.join(CATALOGO, arq);
-          let pares = null, assunto = 'ajuste'; try { const j = JSON.parse(String(b.texto || '')); pares = Array.isArray(j) ? j : j.pares; if (j && j.assunto) assunto = String(j.assunto); } catch (e) { }
-          if (!Array.isArray(pares) || !pares.length || !pares.every(x => Array.isArray(x) && x.length === 2 && typeof x[0] === 'string' && typeof x[1] === 'string' && x[0].length >= 12)) return json(res, { erro: 'mande texto = JSON { assunto, pares: [[antigo, novo], ...] }' }, 400);
+          let pares = null, assunto = 'ajuste', linhasT = []; try { const j = JSON.parse(String(b.texto || '')); pares = Array.isArray(j) ? j : (j.pares || []); if (j && j.assunto) assunto = String(j.assunto); if (j && Array.isArray(j.linhas)) linhasT = j.linhas.filter(x => Array.isArray(x) && typeof x[0] === 'string' && x[0].length >= 12 && typeof x[1] === 'string'); } catch (e) { }
+          if (!Array.isArray(pares) || (!pares.length && !linhasT.length) || !pares.every(x => Array.isArray(x) && x.length === 2 && typeof x[0] === 'string' && typeof x[1] === 'string' && x[0].length >= 12)) return json(res, { erro: 'mande texto = JSON { assunto, pares: [[antigo, novo], ...] }' }, 400);
           const cru = lerTexto(arq), antes = cru.replace(/\r/g, ''); if (antes.trim().length < 200) return json(res, { erro: 'arquivo vazio ou não encontrado: ' + arq }, 400);
           let txt = antes; const feitas = [], faltou = [];
+          // 02/12/2026: linhas = [[começo da linha, linha nova ('' apaga), qual ocorrência (1, 2...; sem isso precisa ser única)]] para tirar ou trocar uma regra inteira sem mandar o texto todo
+          if (linhasT.length) { const L = txt.split('\n'); linhasT.forEach(([ini, novo, n], i) => { const idx = []; L.forEach((l, k) => { if (l !== null && l.startsWith(ini)) idx.push(k); }); const k = n ? idx[Number(n) - 1] : (idx.length === 1 ? idx[0] : undefined); if (k === undefined) faltou.push({ linha: i, vezes: idx.length }); else { L[k] = novo === '' ? null : novo; feitas.push('L' + i); } }); txt = L.filter(l => l !== null).join('\n'); }
           pares.forEach(([a, n], i) => { const q = txt.split(a).length - 1; if (q === 1) { txt = txt.replace(a, () => n); feitas.push(i); } else faltou.push({ i, vezes: q, ja: txt.includes(n) }); });
           let copia = '';
           if (feitas.length && b.on === true) {
