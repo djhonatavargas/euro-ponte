@@ -1,3 +1,4 @@
+let statusAcks = 0;
 // Euro Ponte: WhatsApp (QR, via Baileys) <-> Claude, atendimento da Euro Consultoria.
 // Versão 2: espelho do WhatsApp (painel web ao vivo), assistente por conversa, conectar/desconectar por QR.
 // Roda no servidor como serviço "euro-ponte". Configuração em /opt/euro-ponte/.env
@@ -3697,6 +3698,23 @@ async function iniciarWhatsApp() {
     log('biblioteca do WhatsApp:', BAILEYS_VERSAO);
     sock = s;
     s.ev.on('creds.update', saveCreds);
+    // 02/12/2026: o Baileys 7 não confirma os avisos <status> (stories) que o WhatsApp manda; sem a confirmação o
+    // WhatsApp derruba a conexão ~50 min depois (erro 500, "Stream Errored (ack)"). Confirmamos aqui, sem decodificar
+    // o story (para a assistente não responder a ele). Ref.: WhiskeySockets/Baileys issue 2858 / PR 2883.
+    try {
+      s.ws.on('CB:status', (node) => {
+        try {
+          const at = (node && node.attrs) || {};
+          if (!at.id || !at.from) return;
+          const attrs = { id: at.id, to: at.from, class: 'status' };
+          if (at.type) attrs.type = at.type;
+          if (at.participant) attrs.participant = at.participant;
+          statusAcks++;
+          if (!s.__ackAvisado) { s.__ackAvisado = true; log('confirmando avisos de status do WhatsApp (correção das quedas de 50 min)'); }
+          Promise.resolve(s.sendNode({ tag: 'ack', attrs })).catch(e => log('ack status erro', e && e.message));
+        } catch (e) { log('ack status erro', e && e.message); }
+      });
+    } catch (e) { log('ack status não registrado', e && e.message); }
     s.ev.on('connection.update', (u) => {
       if (sock !== s) return;
       if (u.qr) { ultimoQR = u.qr; log('QR novo disponível no painel'); emitir('estado', estadoPublico()); }
