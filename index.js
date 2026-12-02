@@ -4853,9 +4853,11 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
         } else if (ac === 'conversas') {   // exporta as conversas de clientes em texto compacto, para análise (texto = {desde, limite, msgs})
           let o = {}; try { o = JSON.parse(b.texto || '{}'); } catch (e) { }
           const desde = Number(o.desde) || Date.parse(o.desde || '') || Date.now() - 3 * 864e5, ate = Number(o.ate) || Date.parse(o.ate || '') || 0, lim = Math.min(120, Number(o.limite) || 60), nMsgs = Math.min(80, Number(o.msgs) || 40);
+          // 02/12/2026: texto.tel8 = lista de telefones (8 últimos dígitos) para ler só esses, inclusive travados/em negociação (leitura)
+          const so8 = Array.isArray(o.tel8) && o.tel8.length ? new Set(o.tel8.map(x => String(x).replace(/\D/g, '').slice(-8))) : null;
           const bloq = lerBloqueados(), hm = (t) => new Date(t - 3 * 3600e3).toISOString().slice(5, 16).replace('T', ' ');
           const lista = Object.keys(chats).filter(j => jidValido(j) && (chats[j].ultCliente || 0) >= desde).map(j => ({ j, p: chatPublico(j) }))
-            .filter(x => x.p.telefone && !bloq.has(normal(x.p.telefone)) && normal(x.p.telefone) !== normal(DONO) && (!ate || (x.p.ult || 0) <= ate)).sort((a, b) => (b.p.ult || 0) - (a.p.ult || 0)).slice(0, lim);
+            .filter(x => x.p.telefone && (so8 ? so8.has(normal(x.p.telefone).slice(-8)) : !bloq.has(normal(x.p.telefone))) && normal(x.p.telefone) !== normal(DONO) && (!ate || (x.p.ult || 0) <= ate)).sort((a, b) => (b.p.ult || 0) - (a.p.ult || 0)).slice(0, lim);
           const partes = [];
           for (const x of lista) {
             const t8 = String(x.p.telefone).replace(/\D/g, '').slice(-8), c = chats[x.j] || {};
