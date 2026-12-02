@@ -1947,28 +1947,6 @@ function retornoDaFrase(t, agora) {
   if (new Date(n.getTime() + d * 864e5).getDay() === 0) d += 1;   // domingo não chama
   return dia(d) + 'T' + String(h).padStart(2, '0') + ':' + String(mi).padStart(2, '0');
 }
-// 02/12/2026 (Djhonata; caso de 01/12, 11:23 a 15:40): o WhatsApp ficou conectado, mandando follow-up, mas sem receber nenhuma mensagem por 4 horas;
-// só voltou quando o QR foi lido de novo. Vigia: das 8h às 21h, se nada chegar (nem status, nem grupo) por 35 min com o WhatsApp conectado, reconecta sozinho.
-// Se depois de 3 reconexões seguidas continuar sem receber (mais de 1h30), avisa o Djhonata no WhatsApp pessoal, no máximo uma vez por dia (ele pediu esse aviso).
-let vigiaUlt = Date.now(), vigiaSeguidas = 0, vigiaAvisoDia = '';
-function vigiaRecebeu() { vigiaUlt = Date.now(); vigiaSeguidas = 0; }
-setInterval(() => {
-  try {
-    if (!conectado || !sock) { vigiaUlt = Date.now(); return; }
-    const h = agoraSP().getUTCHours(); if (h < 8 || h >= 21) { vigiaUlt = Date.now(); vigiaSeguidas = 0; return; }
-    if (conectadoDesde && Date.now() - conectadoDesde < 15 * 60e3) return;
-    const min = Math.round((Date.now() - vigiaUlt) / 60e3); if (min < 35) return;
-    vigiaSeguidas++; vigiaUlt = Date.now();
-    log('vigia: nada recebido há', min, 'min com o WhatsApp conectado; reconectando (' + vigiaSeguidas + 'ª vez seguida)');
-    const dia = agoraSP().toISOString().slice(0, 10);
-    if (vigiaSeguidas >= 3 && vigiaAvisoDia !== dia) {
-      vigiaAvisoDia = dia;
-      try { Promise.resolve(enviarTexto(DONO + '@s.whatsapp.net', '⚠️ O WhatsApp da Euro está conectado, mas não recebe mensagens há mais de 1h30, e a assistente está parada. Abre o painel, desconecta e lê o QR de novo.', 'aviso')).catch(() => { }); } catch (e) { }
-      log('vigia: avisei o Djhonata (assistente sem receber mensagens)');
-    }
-    const s0 = sock; setTimeout(() => { try { if (sock === s0) s0.end(new Error('vigia: sem receber mensagens')); } catch (e) { log('vigia erro', e && e.message); } }, 4000);
-  } catch (e) { }
-}, 5 * 60e3);
 // 02/12/2026 (Djhonata, caso Denis; pedido repetido muitas vezes): nada de devolver ao cliente o que ele acabou de dizer
 // ("Show, Denis! Então você quer comprar em Joinville e vem em janeiro para pesquisar."). Ninguém fala assim: vai direto ao que interessa.
 // Sai a frase de eco (as duas primeiras de cada parágrafo); confirmação de dia e hora fica.
@@ -3845,7 +3823,7 @@ async function iniciarWhatsApp() {
     // 27/11/2026 (Djhonata: "consegue ver os 3 pontinhos?"): guarda quando o cliente está digitando ou gravando áudio
     s.ev.on('presence.update', ({ id, presences }) => { try { for (const [k, p] of Object.entries(presences || {})) { const st = p && p.lastKnownPresence; for (const j of new Set([id, k].filter(Boolean))) { if (st === 'composing' || st === 'recording') digitandoCli.set(j, Date.now()); else if (st === 'paused' || st === 'available' || st === 'unavailable') digitandoCli.delete(j); } } } catch (e) { } });
     s.ev.on('messages.upsert', async ({ messages, type }) => {
-      for (const m of messages) { try { if (m && m.key && !m.key.fromMe) vigiaRecebeu(); } catch (e) { } try { await aoReceber(m, type); } catch (e) { log('erro mensagem', e.message); } }
+      for (const m of messages) { try { await aoReceber(m, type); } catch (e) { log('erro mensagem', e.message); } }
     });
     // histórico recente que o WhatsApp manda ao conectar: só vai para o espelho
     s.ev.on('messaging-history.set', async ({ chats: lista, messages, contacts, syncType, progress }) => {
@@ -3873,7 +3851,7 @@ async function iniciarWhatsApp() {
         const mesmo = c && (atual === c.cat || (c.cat === 'corretor_euro' && atual === 'corretor') || (c.cat === 'corretor' && (estado.equipe || []).includes(t8)));
         const recenteMeu = [...meusRotulos.keys()].some(k => k.endsWith('|' + String(a.labelId)) && (k.startsWith(a.chatId) || (pn && k.startsWith(pn)) || (t8 && (chats[k.split('|')[0]] || {}).telefone && String(chats[k.split('|')[0]].telefone).endsWith(t8))) && Date.now() - meusRotulos.get(k) < 300e3);
         if (c && tel && !mesmo && !recenteMeu && !etiquetando.rodando) {
-          const NS = { corretor_euro: 'corretor', atendimento: 'atendimento', novo: 'remarcar', visita: 'visita_marcada', negociacao: 'negociacao', fechado: 'fechado', pausado: 'pausado', semperfil: 'sem_perfil', perdido: 'perdido', desistiu: 'desistiu', corretor: 'corretor', construtor: 'construtor', pessoal: 'pessoal' };
+          const NS = { corretor_euro: 'corretor', atendimento: 'atendimento', novo: 'remarcar', visita: 'visita_marcada', negociacao: 'negociacao', fechado: 'fechado', pausado: 'pausado', perdido: 'perdido', desistiu: 'desistiu', corretor: 'corretor', construtor: 'construtor', pessoal: 'pessoal' };
           fs.appendFileSync(path.join(DADOS, 'eventos-crm.jsonl'), JSON.stringify({ rid: 'et' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: new Date().toISOString(), telefone: formatoBR(tel), nome: (chats[a.chatId] || {}).nome || '', novoStatus: NS[c.cat], resultado: 'Etiqueta "' + (etq.labels[String(a.labelId)] || {}).nome + '" colocada no WhatsApp' }) + '\n');
           estado.crmStatus = estado.crmStatus || {}; estado.crmStatus[String(tel).replace(/\D/g, '').slice(-8)] = c.cat; salvarEstado();
           setTimeout(() => garantirEtiquetas().then(ids => definirEtiqueta(a.chatId, c.cat, ids)).catch(() => { }), 3000);   // tira a etiqueta de status antiga
@@ -3976,7 +3954,7 @@ function catArquivo(jid) {
   if (etqs.some(n => /corretor/.test(n))) return 'corretor';
   if (etqs.some(n => /capta|constru/.test(n))) return 'construtor';
   if (etqs.some(n => /pessoal/.test(n))) return 'pessoal';
-  if (s === 'perdido' || s === 'pausado' || s === 'semperfil') return 'perdido';
+  if (s === 'perdido' || s === 'pausado') return 'perdido';
   if (!s && agora - Math.max(uc || 0, c.ult || 0) > 7 * 864e5) return 'perdido';
   return '';
 }
@@ -4439,7 +4417,7 @@ async function classificarTudo(compradores, refazer, crm = {}) {
       else if (t.length === 8 && comp.has(t)) marca(jid, 'comprou', 'comprador no CRM');
       else if (s === 'fechado') marca(jid, 'comprou', 'negócio fechado no CRM');
       else if (s === 'corretor' || s === 'construtor' || s === 'pessoal') marca(jid, s, 'marcado no CRM');
-      else if (s === 'perdido' || s === 'desistiu' || s === 'pausado' || s === 'semperfil') marca(jid, 'perdido', 'CRM: ' + s);
+      else if (s === 'perdido' || s === 'desistiu' || s === 'pausado') marca(jid, 'perdido', 'CRM: ' + s);
       else if (s === 'visita' || s === 'negociacao') marca(jid, 'cliente', 'CRM: ' + (s === 'visita' ? 'visita marcada' : 'em negociação'));
       else if (s) marca(jid, recente ? 'cliente' : 'perdido', recente ? 'CRM: em atendimento' : 'CRM: sem conversa há +7 dias');
       else if (!recente) marca(jid, 'perdido', uc ? 'sem conversa há +7 dias' : 'nunca respondeu');
@@ -4473,7 +4451,6 @@ const CATS_ETQ = [   // espelho das colunas do CRM (status do cliente)
   { cat: 'visita', nome: 'Visita marcada', re: /^visita|visita marc|agend/, cor: 3 },
   { cat: 'negociacao', nome: 'Em negociação', re: /negocia|import/, cor: 5 },
   { cat: 'fechado', nome: 'Negócio fechado', re: /^(?!.*(desist|outro)).*(fechad|finaliz|comprou|pago)/, cor: 8 },   // 01/12/2026 (caso Camila): "Desistiu / comprou com outro" não é venda
-  { cat: 'semperfil', nome: 'Sem perfil', re: /sem perfil/, cor: 14 },   // 02/12/2026 (Djhonata): quem não tem perfil de compra tem etiqueta própria, não fica mais em "Pausado"
   { cat: 'pausado', nome: 'Pausado', re: /pausad/, cor: 9 },
   { cat: 'perdido', nome: 'Perdido', re: /perdid/, cor: 11 },
   { cat: 'desistiu', nome: 'Desistiu / comprou com outro', re: /desist/, cor: 13 },
@@ -4572,7 +4549,7 @@ async function aplicarEtiquetaStatus(jid, novoStatus) {
   // A assistente registrou um evento: a etiqueta da conversa acompanha o novo status do CRM.
   if (!sock || !conectado || !jid) return;
   const st = String(novoStatus || '').toLowerCase();
-  const cat = { atendimento: 'atendimento', visita_marcada: 'visita', visita: 'visita', negociacao: 'negociacao', remarcar: 'novo', pausado: 'pausado', sem_perfil: 'semperfil', semperfil: 'semperfil', sem_interesse: 'desistiu', desistiu: 'desistiu' }[st];
+  const cat = { atendimento: 'atendimento', visita_marcada: 'visita', visita: 'visita', negociacao: 'negociacao', remarcar: 'novo', pausado: 'pausado', sem_perfil: 'pausado', sem_interesse: 'desistiu', desistiu: 'desistiu' }[st];
   if (!cat) return;
   const t = String((chats[jid] || {}).telefone || pnDe(jid).split('@')[0] || '').replace(/\D/g, '').slice(-8);
   if (t) { estado.crmStatus = estado.crmStatus || {}; estado.crmStatus[t] = cat; salvarEstado(); }
@@ -5311,12 +5288,10 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
         }
         else if (ac === 'regras_trocar') {   // troca trechos exatos de um arquivo de regras: texto = JSON { assunto, pares: [[antigo, novo], ...] }; cada trecho precisa aparecer 1 vez. Só grava com on = sim (sem isso, só diz o que trocaria). Guarda cópia antes.
           const arq = ARQS_REGRAS.includes(b.jid) ? b.jid : 'REGRAS-ATENDIMENTO.md', abs = path.join(CATALOGO, arq);
-          let pares = null, assunto = 'ajuste', linhasT = []; try { const j = JSON.parse(String(b.texto || '')); pares = Array.isArray(j) ? j : (j.pares || []); if (j && j.assunto) assunto = String(j.assunto); if (j && Array.isArray(j.linhas)) linhasT = j.linhas.filter(x => Array.isArray(x) && typeof x[0] === 'string' && x[0].length >= 12 && typeof x[1] === 'string'); } catch (e) { }
-          if (!Array.isArray(pares) || (!pares.length && !linhasT.length) || !pares.every(x => Array.isArray(x) && x.length === 2 && typeof x[0] === 'string' && typeof x[1] === 'string' && x[0].length >= 12)) return json(res, { erro: 'mande texto = JSON { assunto, pares: [[antigo, novo], ...] }' }, 400);
+          let pares = null, assunto = 'ajuste'; try { const j = JSON.parse(String(b.texto || '')); pares = Array.isArray(j) ? j : j.pares; if (j && j.assunto) assunto = String(j.assunto); } catch (e) { }
+          if (!Array.isArray(pares) || !pares.length || !pares.every(x => Array.isArray(x) && x.length === 2 && typeof x[0] === 'string' && typeof x[1] === 'string' && x[0].length >= 12)) return json(res, { erro: 'mande texto = JSON { assunto, pares: [[antigo, novo], ...] }' }, 400);
           const cru = lerTexto(arq), antes = cru.replace(/\r/g, ''); if (antes.trim().length < 200) return json(res, { erro: 'arquivo vazio ou não encontrado: ' + arq }, 400);
           let txt = antes; const feitas = [], faltou = [];
-          // 02/12/2026: linhas = [[começo da linha, linha nova ('' apaga), qual ocorrência (1, 2...; sem isso precisa ser única)]] para tirar ou trocar uma regra inteira sem mandar o texto todo
-          if (linhasT.length) { const L = txt.split('\n'); linhasT.forEach(([ini, novo, n], i) => { const idx = []; L.forEach((l, k) => { if (l !== null && l.startsWith(ini)) idx.push(k); }); const k = n ? idx[Number(n) - 1] : (idx.length === 1 ? idx[0] : undefined); if (k === undefined) faltou.push({ linha: i, vezes: idx.length }); else { L[k] = novo === '' ? null : novo; feitas.push('L' + i); } }); txt = L.filter(l => l !== null).join('\n'); }
           pares.forEach(([a, n], i) => { const q = txt.split(a).length - 1; if (q === 1) { txt = txt.replace(a, () => n); feitas.push(i); } else faltou.push({ i, vezes: q, ja: txt.includes(n) }); });
           let copia = '';
           if (feitas.length && b.on === true) {
@@ -5583,7 +5558,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
         }
         else if (ac === 'log') {
           let t = ''; try { t = fs.readFileSync(path.join(DADOS, 'ponte.log'), 'utf8'); } catch (e) { }
-          let o = {}; try { o = JSON.parse(b.texto || '{}') || {}; } catch (e) { } let L = t.split('\n'); if (o.filtro) { let re = null; try { re = new RegExp(String(o.filtro), 'i'); } catch (e) { } if (re) L = L.filter(x => re.test(x)); } const nL = Math.min(Math.max(Number(o.limite) || 60, 1), 800); return json(res, { log: L.slice(-nL).join('\n') });
+          return json(res, { log: t.split('\n').slice(-60).join('\n') });
         }
         const verArq = ac === 'ver' && b.texto === 'arquivados';
         const todos = Object.keys(chats).map(chatPublico);
