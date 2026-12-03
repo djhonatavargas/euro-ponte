@@ -1458,7 +1458,10 @@ function acharCitada(jid, alvo) {
   return m ? { key: { remoteJid: jid, id: m.id, fromMe: false }, message: { conversation: String(m.texto).slice(0, 1000) } } : null;
 }
 // 30/11/2026 (check-up dos atendimentos): a assistente chamou cliente pelo bairro ("Jardim Iririú, uma correção...") e mandou frase começando com vírgula (", e contigo?") quando não sabia o nome. Tira o vocativo errado.
-const EH_VER_COM_CONJUGE = (e) => { const t = JSON.stringify(e || {}); return /(marido|esposa|esposo|mulher|namorad|noiv|companheir|conversar com|ver com|mostrar pr|pensar|adiou|depois (te )?fal)/i.test(t) && !/(n[ãa]o quer|comprou|fechou com outr|j[áa] comprou|sem perfil|n[ãa]o tem interesse)/i.test(t); };   // 30/11/2026: "vou ver com meu marido" não é desistência
+const EH_VER_COM_CONJUGE = (e) => {   // 03/12/2026: só trava quem disse que vai ver/conversar com o cônjuge ou a família; "adiou", "pensar" ou citar a esposa num assunto qualquer (caso Nerce) não trava mais a desistência
+  const t = String((e || {}).resultado || '') + ' ' + String((e || {}).resumo || '');
+  return /\b(ver|conversar|falar|mostrar|decidir|combinar|pensar)\b[^.;\n]{0,30}\b(marido|esposa|esposo|mulher|namorad\w*|noiv\w*|companheir\w*|fam[ií]lia|c[oô]njuge)\b/i.test(t) && !/(n[ãa]o quer|comprou|fechou com outr|j[áa] comprou|sem perfil|n[ãa]o tem interesse|planos mudaram|n[ãa]o vou conseguir|n[ãa]o vai dar|desist)/i.test(t);
+};   // 30/11/2026: "vou ver com meu marido" não é desistência
 const BAIRROS_VOC = ['Jardim Iririú','Jardim Iririu','Iririú','Iririu','Comasa','Aventureiro','Boa Vista','Espinheiros','Jardim Paraíso','Jardim Paraiso','Vila Nova','Adhemar Garcia','Fátima','Fatima','Parque Guarani','Petrópolis','Petropolis','Saguaçu','Saguacu','Costa e Silva','Floresta','Itaum','Guanabara','Bucarein','Centro','Glória','Gloria','América','America','Pirabeiraba','Rio Bonito','Morro do Meio','Paranaguamirim','Ulysses Guimarães','Jarivatuba','Zona Industrial Tupy'];
 function semVocativoErrado(t) {
   let x = String(t || '');
