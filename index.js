@@ -4894,6 +4894,14 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           const arqP = 'projeto-' + (nl.replace(/\.(pdf|jpe?g|png)$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').replace(/^projeto-?/, '').slice(0, 50) || 'do-imovel') + '.' + extP;
           fs.writeFileSync(path.join(CATALOGO, pastaP, arqP), bufP); log('projeto guardado (CRM)', pastaP, arqP, bufP.length);
           return json(res, { ok: true, pasta: pastaP, arquivo: arqP, bytes: bufP.length });
+        } else if (ac === 'prompt_partes') {   // 03/12/2026: tamanho de cada parte das instruções fixas da assistente (para cortar abaixo de 100 mil tokens)
+          const P = [['ADAPTADOR', ADAPTADOR.length]];
+          for (const f of ARQS_REGRAS) { let x = lerTexto(f); if (f === 'AGENTS.md') { x = x.replace(/<!--\s*REGRAS-FIM\s*-->[\s\S]*$/, ''); x = enxugarAgents(x, lerTexto('REGRAS-ATENDIMENTO.md'), lerTexto('BASE-RESPOSTAS.md')); } if (f === 'CATALOGO.md') x = enxugarCatalogo(x); P.push([f, (x || '').length]); }
+          try { P.push(['BAIRROS PERTO', geoTabelaTexto().length]); } catch (e) { }
+          try { P.push(['CONDICAO DE COMPRA', (ofertaTabelaTexto() || '').length]); } catch (e) { }
+          try { P.push(['FERRAMENTAS', JSON.stringify(FERRAMENTAS).length]); } catch (e) { }
+          let total = 0; try { total = sistema({ jid: 'x', telefone: '', nome: '', notas: [], rotina: '' }).map(b => b.text || '').join('').length; } catch (e) { total = -1; }
+          return json(res, { partes: P, somaPartes: P.reduce((s, p) => s + p[1], 0), sistemaTotal: total });
         } else if (ac === 'uso') {   // custo por dia e por conversa (últimos 21 dias)
           const usoT = lerJson(path.join(DADOS, 'uso.json'), {}), diasU = Object.keys(usoT).sort().slice(-21);
           return json(res, { dias: Object.fromEntries(diasU.map(d => [d, usoT[d]])), conversas: lerJson(path.join(DADOS, 'uso-conversas.json'), {}) });
