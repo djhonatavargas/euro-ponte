@@ -1131,7 +1131,8 @@ async function executar(nome, entrada, ctx) {
       const st = String(entrada.novoStatus || '').toLowerCase();
       if (st === 'visita_marcada' && entrada.data) guardarVisita(ctx.jid, String(entrada.data), String(entrada.hora || ''), 'assistente');
       if (['remarcar', 'sem_interesse', 'sem_perfil', 'pausado', 'desistiu', 'negociacao'].includes(st)) cancelarVisita(ctx.jid, st);
-      if (st === 'sem_perfil') { estado.pausas[ctx.jid] = Date.now() + 182 * 864e5; ctx.autoTrava = true; salvarEstado(); log('sem perfil: assistente travada nesta conversa', ctx.telefone || ctx.jid); }   // 23/11/2026 (Djhonata): sem perfil fica travado na hora
+      if (st === 'sem_perfil') { estado.pausas[ctx.jid] = Date.now() + 100 * 365 * 864e5;   // 03/12/2026 (Djhonata): sem perfil fica travado para sempre, não volta
+      ctx.autoTrava = true; salvarEstado(); log('sem perfil: assistente travada nesta conversa', ctx.telefone || ctx.jid); }   // 23/11/2026 (Djhonata): sem perfil fica travado na hora
       // 23/11/2026 (Djhonata, cliente Jakyson): quando ela passa a conversa para ele (pausado), trava na hora, sem esperar o CRM abrir. A resposta desta vez ainda sai (autoTrava).
       // 23/11/2026 (Djhonata, cliente final 5803): cliente que recusou vai para Desistiu na hora e a conversa trava; a despedida desta vez ainda sai (autoTrava).
       if ((st === 'desistiu' || st === 'sem_interesse') && ctx.jid && !ctx.dono) { entrada.novoStatus = 'desistiu'; estado.pausas[ctx.jid] = Date.now() + 182 * 864e5; ctx.autoTrava = true; salvarEstado(); log('desistiu: card movido e assistente travada nesta conversa', ctx.telefone || ctx.jid); }
