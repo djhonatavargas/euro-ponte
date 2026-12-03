@@ -2458,12 +2458,12 @@ async function ensaioFerramenta(nome, entrada, ctx) {
   if (nome === 'mandar_ao_cliente') return 'Enviado.';
   return 'Feito.';
 }
-async function clienteSimulado(persona) {   // 26/11/2026 (Djhonata): teste de conversa inteira; a IA faz o papel do cliente
-  const conv = ensaio.saida.filter(s => s.autor === 'cliente' || s.autor === 'ia' || (s.autor === 'ferramenta' && /^enviar_arquivo/.test(s.texto))).map(s => s.autor === 'ferramenta' ? 'CORRETOR: [mandou um vídeo ou foto do imóvel, com esta descrição: ' + s.texto.slice(15, 400) + ']' : (s.autor === 'cliente' ? 'CLIENTE: ' : 'CORRETOR: ') + s.texto).join('\n');   // 27/11/2026: o cliente simulado também vê os vídeos e fotos enviados
+async function clienteSimulado(persona, nota) {   // 26/11/2026 (Djhonata): teste de conversa inteira; a IA faz o papel do cliente
+  const conv = ensaio.saida.filter(s => s.autor === 'cliente' || s.autor === 'ia' || s.autor === 'tempo' || (s.autor === 'ferramenta' && /^enviar_arquivo/.test(s.texto))).map(s => s.autor === 'tempo' ? '[' + s.texto + ']' : s.autor === 'ferramenta' ? 'CORRETOR: [mandou um vídeo ou foto do imóvel, com esta descrição: ' + s.texto.slice(15, 400) + ']' : (s.autor === 'cliente' ? 'CLIENTE: ' : 'CORRETOR: ') + s.texto).join('\n');   // 27/11/2026: o cliente simulado também vê os vídeos e fotos enviados
   const sys = 'Você faz o papel de um CLIENTE no WhatsApp conversando com um corretor de imóveis de Joinville (as mensagens dele entre [[tts: ]] são áudios que você ouviu). Quem é o cliente e como ele é: ' + persona + '\nRegras: responda como esse cliente responderia de verdade, curto (1 a 2 linhas, jeito de WhatsApp), só com o que o personagem sabe. Não facilite: só conte sua situação, seu dinheiro ou seu motivo se o corretor perguntar ou se fizer sentido. Se a mensagem do corretor não tiver pergunta, for repetida, comprida demais ou não te der motivo para responder, perca interesse: responda seco ("ok", "vou ver") e, se acontecer de novo, escreva só SUMIU. Se o corretor te fizer uma boa pergunta ou mostrar algo que resolve teu problema, responda com interesse. Se a visita ficar marcada com dia e hora e você aceitou, escreva só FIM.';
   try {
     const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: jsonLimpo({ model: MODELO, max_tokens: 500, system: sys, messages: [{ role: 'user', content: 'Conversa até agora:\n' + conv + '\n\nEscreva só a próxima mensagem do cliente (ou FIM, ou SUMIU).' }] }) });
+      body: jsonLimpo({ model: MODELO, max_tokens: 500, system: sys, messages: [{ role: 'user', content: 'Conversa até agora:\n' + conv + '\n\nEscreva só a próxima mensagem do cliente (ou FIM, ou SUMIU).' + (nota ? ' ' + nota : '') }] }) });
     if (!r.ok) return 'ERRO API ' + r.status;
     const j = await r.json(); if (j.usage) { registrarUso(j.usage); ensaio.custo = Math.round(((ensaio.custo || 0) + custoUso(j.usage)) * 1e4) / 1e4; }
     return ((j.content || []).filter(b => b.type === 'text').map(b => b.text).join(' ') || '').trim().slice(0, 600);
@@ -2476,10 +2476,43 @@ async function rodarEnsaio(p) {
   let ferr = FERRAMENTAS;   // 26/11/2026: teste das regras sob demanda (só o título de cada melhoria vai junto; o texto ela lê com ler_regra)
   if (p.demanda) { ctx.regrasAlt = Object.assign(ctx.regrasAlt || {}, { 'MELHORIAS-APROVADAS.md': indiceDemanda() }); ferr = FERRAMENTAS.concat([FERR_LER_REGRA]); ensaio.demanda = true; ctx.demanda = true; }
   const system = sistema(ctx), messages = [];
+  let etapaFu = 0;
+  const ENSAIO_FU = [
+    { rot: 'Passaram 3 horas sem resposta', instr: '[ROTINA AUTOMÁTICA — não é mensagem do cliente] Retomada: o cliente não responde desde a sua última mensagem (há umas 3 horas). Releia a conversa. Se fizer sentido, mande UMA mensagem curta e natural retomando de onde parou (uma pergunta simples que convide a responder), sem repetir o que já mandou e sem pressionar.' },
+    { rot: 'Passou 1 dia sem resposta', instr: '[ROTINA AUTOMÁTICA — não é mensagem do cliente] Follow-up automático 1 de 2 (depois da retomada do primeiro dia): o cliente parou de responder há 1 dia. Releia a conversa inteira. ' + RET_ANALISE + ' Mande UMA mensagem curta (até 2 frases; se for a conta por escrito, pode ter as linhas da conta), natural, na voz do Djhonata: retome de onde parou com algo novo: a resposta da dúvida dele, um fato do imóvel que ele viu (ou o vídeo, se ainda não mandou) ou a conta com o sinal, e uma pergunta. Nunca repita frase, pergunta, dia ou horário que já mandou (os horários antigos já passaram), nunca "e aí, pensou?", nunca cobre resposta. Responda só NO_REPLY se: ele disse que não quer, desistiu, comprou com outro, está sem perfil, combinou de retornar numa data que ainda não chegou.' },
+    { rot: 'Passaram 3 dias sem resposta', instr: '[ROTINA AUTOMÁTICA — não é mensagem do cliente] Follow-up automático 2 de 2 (depois da retomada do primeiro dia): o cliente parou de responder há 3 dias. Releia a conversa inteira. ' + RET_ANALISE + ' Mande UMA mensagem curta (até 2 frases), natural, na voz do Djhonata: convide para vir ao escritório (ou ver o imóvel) com dois horários livres de agenda_visita a partir de amanhã; é a última tentativa automática, sem dizer isso a ele. Nunca repita frase, pergunta, dia ou horário que já mandou (os horários antigos já passaram), nunca "e aí, pensou?", nunca cobre resposta. Responda só NO_REPLY se: ele disse que não quer, desistiu, comprou com outro, está sem perfil, combinou de retornar numa data que ainda não chegou.' }
+  ];
   const filaE = p.msgs.slice(0, 30).concat(p.persona ? Array(Math.min(20, Number(p.turnos) || 10)).fill(null) : []);   // 26/11/2026: cliente simulado (persona) responde a cada fala da assistente
   for (let m of filaE) {
-    if (m === null) { m = await clienteSimulado(String(p.persona)); if (!m || /^(FIM|SUMIU|ERRO)\b/.test(m.trim())) { ensaio.saida.push({ autor: 'fim', texto: m || 'SUMIU' }); break; } }
+    if (m === null) {
+      m = await clienteSimulado(String(p.persona));
+      if (m && /^(FIM|ERRO)\b/.test(m.trim())) { ensaio.saida.push({ autor: 'fim', texto: m }); break; }
+      if (!m || /^SUMIU\b/.test(m.trim())) {
+        // 03/12/2026 (Djhonata): atendimento completo no teste. Cliente que some recebe o que receberia de verdade: retorno combinado (se houve),
+        // retomada do mesmo dia e os 2 follow-ups automáticos. Só conta como SUMIU se não voltar depois de tudo. { followup: false } desliga.
+        let voltou = false, acabou = false;
+        while (p.followup !== false) {
+          let et = null;
+          const ar = ensaio.saida.find(s => s.autor === 'ferramenta' && /^agendar_retorno/.test(s.texto) && !s.usado);
+          if (ar) { ar.usado = 1; const as = (/"assunto":"([^"]*)/.exec(ar.texto) || [])[1] || ''; et = { rot: 'Chegou a hora do retorno combinado', instr: '[ROTINA AUTOMÁTICA — não é mensagem do cliente] Retorno combinado: o cliente pediu para você chamar agora' + (as ? ' (ficou combinado: ' + as + ')' : '') + '. Releia a conversa e mande UMA mensagem curta e natural chamando ele de volta, retomando de onde pararam e já trazendo o próximo passo (a opção de imóvel, a conta ou a pergunta que ficou pendente). Não se apresente de novo, não diga que é uma rotina e não peça desculpa pelo horário.' }; }
+          else if (etapaFu < ENSAIO_FU.length) et = ENSAIO_FU[etapaFu++];
+          if (!et) break;
+          ensaio.saida.push({ autor: 'tempo', texto: et.rot });
+          const antesN = ensaio.saida.length;
+          await falarEnsaio(et.instr);
+          if (!ensaio.saida.slice(antesN).some(s => s.autor === 'ia')) continue;   // a assistente respondeu NO_REPLY: passa para a próxima etapa
+          const r2 = await clienteSimulado(String(p.persona), 'ATENÇÃO: você tinha parado de responder. Passou o tempo indicado entre colchetes e o corretor mandou a última mensagem acima. Reaja como um cliente real: se a mensagem responde a tua dúvida, traz algo novo ou facilita (dia e horário, conta que cabe), volte a responder; se é só cobrança, repetição ou não muda nada do motivo que te fez parar, escreva só SUMIU.');
+          if (r2 && /^(FIM|ERRO)\b/.test(r2.trim())) { ensaio.saida.push({ autor: 'fim', texto: r2 }); acabou = true; break; }
+          if (r2 && !/^SUMIU\b/.test(r2.trim())) { m = r2; voltou = true; break; }
+        }
+        if (acabou) break;
+        if (!voltou) { ensaio.saida.push({ autor: 'fim', texto: 'SUMIU' }); break; }
+      }
+    }
     const txt = String(m); ensaio.saida.push({ autor: 'cliente', texto: txt });
+    await falarEnsaio(txt);
+  }
+  async function falarEnsaio(txt) {
     const ult = messages[messages.length - 1];
     if (ult && ult.role === 'user') ult.content.push({ type: 'text', text: txt }); else messages.push({ role: 'user', content: [{ type: 'text', text: txt }] });
     for (let volta = 0; volta < 9; volta++) {
@@ -2488,7 +2521,7 @@ async function rodarEnsaio(p) {
       messages.push({ role: 'assistant', content: (resp.content || []).length ? resp.content : [{ type: 'text', text: '(sem resposta)' }] });
       const resultados = [];
       for (const bl of resp.content || []) {
-        if (bl.type === 'text') { let t = tirarMarcacao(bl.text || ''); try { if (t && !/📋/.test(t)) t = revisorFixo(t, true).texto; } catch (e) { } if (t && !/^NO_REPLY\b/.test(t)) ensaio.saida.push({ autor: 'ia', texto: t }); }   // 27/11/2026: o ensaio passa pelos mesmos consertos fixos do revisor
+        if (bl.type === 'text') { let t = tirarMarcacao(bl.text || ''); try { if (t && !/📋/.test(t)) t = revisorFixo(t, true).texto; } catch (e) { } if (t && !/^NO_REPLY\b/.test(t)) ensaio.saida.push({ autor: 'ia', texto: generoDoDono(t) }); }   // 27/11/2026: o ensaio passa pelos mesmos consertos fixos do revisor
         else if (bl.type === 'tool_use') {
           const r = await ensaioFerramenta(bl.name, bl.input || {}, ctx);
           ensaio.saida.push({ autor: 'ferramenta', texto: bl.name + ' ' + JSON.stringify(bl.input || {}).slice(0, 300) + ' => ' + String(r).slice(0, 400) });
