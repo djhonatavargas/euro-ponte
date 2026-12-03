@@ -557,13 +557,16 @@ function simularFluxo(e) {
   const num = (v, pad) => { const n = Number(v); return isFinite(n) && n > 0 ? n : pad; };
   const informado = (v) => v !== undefined && v !== null && v !== '' && isFinite(Number(v));
   const cent = (v) => Math.round(v * 100) / 100, acima = (v) => Math.ceil(v * 100 - 1e-6) / 100;
-  const sinal = num(e.sinal, 10000), parcela = num(e.parcela, 1500), renda = num(e.renda, 0);
+  let sinal = num(e.sinal, 10000); const parcela = num(e.parcela, 1500), renda = num(e.renda, 0);
   const fgtsHoje = informado(e.fgts) ? Math.max(0, Number(e.fgts)) : 0;
   const carteira = e.carteira === true || /^(true|sim|s)$/i.test(String(e.carteira || ''));
   const av = avaliacaoUsada(f);
   const financ = Math.max(0, Math.min(cent(0.8 * av), f.preco - sinal - fgtsHoje));   // 26/11/2026 (Djhonata, caso Tiago): o que o cliente tem de entrada (sinal + FGTS de hoje) entra todo e o financiamento diminui; nunca deixar ele dar menos do que tem   // 80% da avaliação (que já vem redonda no milhar)
   const entrada = cent(f.preco - financ);                                   // o que o cliente paga fora do financiamento
-  const { hoje, meses, obra, n } = prazoDaObra(f);   // parcelas da entrada: até 3 meses depois da entrega, igual ao CRM (decisão do Djhonata, 13/11/2026)
+  const { hoje, meses, obra, n } = prazoDaObra(f);
+  // 03/12/2026 (Djhonata, caso Kethlin: 23x de R$ 52,18): quando o cliente disse o sinal e o resto da entrada daria menos de R$ 300 por mês, o resto entra no sinal.
+  if (obra && informado(e.sinal) && !fgtsHoje && !carteira) { const r0 = cent(entrada - sinal); if (r0 > 0 && r0 / Math.max(1, n) < 300 && r0 <= 0.15 * entrada) sinal = cent(sinal + r0); }
+  // parcelas da entrada: até 3 meses depois da entrega, igual ao CRM (decisão do Djhonata, 13/11/2026)
   const mesRot = (k) => { const d = new Date(hoje.getFullYear(), hoje.getMonth() + k, 1); return `${MESES_CURTOS[d.getMonth()]}/${d.getFullYear()}`; };
   const L = [`📋 *Simulação inicial – ${f.nome}*`, `💰 Valor: ${brl(f.preco)}`, ''];
   L.push(`✅ Sinal: ${brl(sinal)} na assinatura`);
@@ -3724,6 +3727,8 @@ async function fuGerarUm(x) {
     Object.assign(x, { decisao: dec, motivo: String(r.motivo || '').slice(0, 300), analise: String(r.analise || '').slice(0, 700), prioridade: Math.max(1, Math.min(5, Math.round(Number(r.prioridade) || 1))), imovel: String(r.imovel || '').slice(0, 120), geradoEm: Date.now(), erro: '', jid: temChat ? jid : '' });
     if (dec === 'enviar') {
       const msg = String(r.mensagem || '').trim(); if (!msg) throw new Error('a IA não escreveu a mensagem');
+      // 03/12/2026 (check-up, caso Rebeca: follow-up ofereceu "Park Residence", que não existe no catálogo): só sai oferta de imóvel que está no catálogo
+      if (!acharPasta(String(r.imovel || ''))) throw new Error('o imóvel ofertado não está no catálogo (ref "' + String(r.imovel || '').slice(0, 30) + '"): ofereça um imóvel que esteja no CATALOGO, com o nome e o bairro iguais aos da tabela, e ponha a ref dele em "imovel"');
       { const pr = problemaNoRascunho(msg); if (pr) throw new Error(pr.replace(/^Não enviei: /, '').replace(/ Ajuste e envie de novo\.$/, '')); }
       if (temChat) { const nossas = lerEsp(jid).filter(m => m.autor !== 'cliente' && m.autor !== 'aviso' && String(m.texto || '').length > 40).slice(-4); const igual = nossas.find(m => fuParecido(msg, m.texto) >= 0.6); if (igual) throw new Error('ficou parecida demais com uma mensagem que já mandamos ("' + String(igual.texto).slice(0, 90) + '"): escreva com um ângulo novo'); }   // 26/11/2026 (caso Inês)   // 24/11/2026: data que já passou, colchetes ou terceira pessoa: refaz
       x.mensagem = semDiminutivo(msg).slice(0, 1200); x.status = 'pronto';
