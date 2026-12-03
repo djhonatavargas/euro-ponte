@@ -270,22 +270,46 @@ O Djhonata é corretor da Euro Consultoria Imobiliária (Joinville). Você atend
 - Perguntas sobre imóveis: use ler_ficha, imoveis_perto ou distancia. Sobre visitas e horários: agenda_visita (consultar) e a lista de visitas abaixo. Não invente dados; se não souber, diga que não achou.
 - Se ele pedir uma informação de cliente que você não tem aqui, diga isso em uma linha (ele vê tudo no CRM).
 - Áudio dele chega transcrito como [áudio do Djhonata, transcrito]: "...". Responda ao conteúdo normalmente.`;
+// 03/12/2026 (Djhonata, economia): o CATALOGO e a CONDIÇÃO DE COMPRA vão só com os bairros da conversa e os vizinhos (divisa ou até 10 min).
+// Sem bairro na conversa, vai a região central (regra BAIRRO RESPONDIDO). Fica num bloco de cache separado, depois das regras, que são iguais para todos.
+const BAIRROS_CENTRAIS = ['Aventureiro', 'Iririú', 'Jardim Iririú', 'Boa Vista', 'Comasa'];
+const normB = (x) => semAcento(String(x || '')).replace(/[^a-z0-9]+/g, ' ').trim();
+function bairrosDoFiltro(ctx) {
+  let txt = String(ctx.conversaTexto || '');
+  try { if (ctx.jid) txt += '\n' + lerEsp(ctx.jid).slice(-40).map(m => String(m.texto || '')).join('\n'); } catch (e) { }
+  try { txt += '\n' + (ctx.notas || []).join('\n'); } catch (e) { }
+  const s = ' ' + normB(txt) + ' ', ach = [];
+  GEOJOI.nomes.forEach((n, i) => { const k = normB(n); if (k && s.includes(' ' + k + ' ')) ach.push(i); });
+  if (!ach.length) return { nomes: new Set(BAIRROS_CENTRAIS.map(normB)), pedidos: [] };
+  const set = new Set();
+  for (const a of ach) { set.add(normB(GEOJOI.nomes[a])); try { const p = geoBairrosPerto(a); for (const n of [].concat(p.divisa || [], p.perto || [])) set.add(normB(n)); } catch (e) { } }
+  return { nomes: set, pedidos: ach.map(a => GEOJOI.nomes[a]) };
+}
+function bairroDaLinha(l) { const s = ' ' + normB(l) + ' '; let best = ''; for (const n of GEOJOI.nomes) { const k = normB(n); if (k.length > best.length && s.includes(' ' + k + ' ')) best = k; } return best; }
+function catalogoFiltrado(t, f) {
+  return String(t || '').split('\n').filter(l => { if (!/^\|/.test(l) || /^\|\s*:?-/.test(l)) return true; const b = bairroDaLinha(l); return !b || f.nomes.has(b); }).join('\n');
+}
+function ofertaFiltrada(t, f) {
+  return String(t || '').split(/\n(?=\S)/).filter(bl => { const b = normB(bl.split(':')[0]); return !GEOJOI.nomes.some(n => normB(n) === b) || f.nomes.has(b); }).join('\n');
+}
 function sistema(ctx) {
   if (ctx.dono && !(estado.teste && estado.teste.ativo)) return sistemaDono(ctx);
-  const partes = [ADAPTADOR];
+  const partes = [ADAPTADOR], filtroB = bairrosDoFiltro(ctx); let catTxt = '';
   for (const f of ARQS_REGRAS) {
     let t = (ctx.regrasAlt && typeof ctx.regrasAlt[f] === 'string') ? ctx.regrasAlt[f] : lerTexto(f);   // ensaio com a versão de teste das regras
     if (f === 'AGENTS.md') t = t.replace(/<!--\s*REGRAS-FIM\s*-->[\s\S]*$/, '');   // a lista de números "não atender" já é bloqueada pelo servidor
     // Economia (pedido do Djhonata, 16/11/2026): acima de 100 mil tokens de entrada o Haiku cobra 5x. Não vai para a IA o que está repetido:
     // as 51 perguntas do AGENTS.md (estão na BASE-RESPOSTAS.md, que vale mais), os gatilhos do sistema antigo e as seções 13 a 19, que são cópia mais velha das do REGRAS-ATENDIMENTO.md.
     if (f === 'AGENTS.md') t = enxugarAgents(t, lerTexto('REGRAS-ATENDIMENTO.md'), lerTexto('BASE-RESPOSTAS.md'));
-    if (f === 'CATALOGO.md') t = enxugarCatalogo(t);
+    if (f === 'CATALOGO.md') { catTxt = enxugarCatalogo(t); continue; }
     if (t) partes.push(`\n\n===== ${f} =====\n${t}`);
   }
   partes.push('\n\n===== BAIRROS PERTO (Joinville; só estes pares podem ser chamados de "perto") =====\n' + geoTabelaTexto() + '\nSe dois bairros não aparecem juntos numa linha, NÃO são perto: use a ferramenta distancia e diga o tempo.');
   const oferta = ofertaTabelaTexto();
-  if (oferta) partes.push('\n\n===== CONDIÇÃO DE COMPRA (imóveis na planta, por bairro, do MELHOR para o pior; regra OFERTA CERTA) =====\nConta feita das fichas, com o fluxo padrão (sinal de R$ 10 mil, parcelas de R$ 1.500 até 3 meses depois da entrega e reforço de R$ 5 mil em cada dezembro; "sobra na entrega" é o que fica para pagar na entrega das chaves). O primeiro de cada bairro é o de melhor condição de compra: o que deixa menos para a entrega das chaves. Serve para você ESCOLHER o que oferecer; não mande esta tabela ao cliente e não fale de avaliação nem de desconto.\n' + oferta);
-  const fixo = partes.join('');
+  const regiaoP = [];
+  if (catTxt) regiaoP.push(`\n\n===== CATALOGO.md (só os bairros desta conversa e os vizinhos: ${filtroB.pedidos.length ? filtroB.pedidos.join(', ') : 'região central, porque o cliente ainda não disse o bairro'}) =====\nSe o cliente pedir um bairro que não está nesta lista, use imoveis_perto com o nome do bairro antes de dizer que não tem.\n` + catalogoFiltrado(catTxt, filtroB));
+  if (oferta) regiaoP.push('\n\n===== CONDIÇÃO DE COMPRA (imóveis na planta, por bairro, do MELHOR para o pior; regra OFERTA CERTA) =====\nConta feita das fichas, com o fluxo padrão (sinal de R$ 10 mil, parcelas de R$ 1.500 até 3 meses depois da entrega e reforço de R$ 5 mil em cada dezembro; "sobra na entrega" é o que fica para pagar na entrega das chaves). O primeiro de cada bairro é o de melhor condição de compra: o que deixa menos para a entrega das chaves. Serve para você ESCOLHER o que oferecer; não mande esta tabela ao cliente e não fale de avaliação nem de desconto.\n' + ofertaFiltrada(oferta, filtroB));
+  const fixo = partes.join(''), regiao = regiaoP.join('');
   const d = agoraSP();
   const dia = d.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
   const hora = d.toTimeString().slice(0, 5);
@@ -329,7 +353,7 @@ Esta conversa pode ter mensagens antigas de quando ele testou a assistente fingi
       else din += `\nAGENDA: você já mandou a agenda para este cliente em ${quandoFoi(ag)}. Não mande de novo: quando for convidar, pergunte o dia e o horário que fica bom e marque você mesma com agenda_visita (ele também pode marcar pelo link que você já passou). Só mande a agenda de novo se ele pedir (não achou o link, quer remarcar).`;
     }
   }
-  return [{ type: 'text', text: fixo, cache_control: { type: 'ephemeral' } }, { type: 'text', text: din }];
+  return [{ type: 'text', text: fixo, cache_control: { type: 'ephemeral' } }].concat(regiao ? [{ type: 'text', text: regiao, cache_control: { type: 'ephemeral' } }] : [], [{ type: 'text', text: din }]);
 }
 function sistemaDono(ctx) {
   const d = agoraSP();
@@ -3040,7 +3064,7 @@ async function rascunhoFazer(item) {
   const alvo = item.jid;
   const c = chats[alvo] || {};
   const ctxSis = { jid: alvo, telefone: c.telefone || '', nome: c.nome || '', notas: [], rotina: 'rascunho' };
-  const system = sistema(ctxSis) + `\n\n===== MODO RASCUNHO (pedido do Djhonata pelo CRM) =====\nVocê NÃO está mandando nada ao cliente agora: escreva o texto do retorno que o Djhonata vai revisar e enviar. Ficou uma pendência nesta conversa. Pesquise a resposta com as ferramentas (ler_ficha, simular_fluxo, distancia, imoveis_perto, fipe_veiculo), as regras e o catálogo que você tem. Responda a pergunta do cliente com a informação de verdade (números, medidas, nomes, distâncias, opções de imóvel). Nunca escreva [DADO] nem qualquer marcação entre colchetes. Se faltar algo que só o Djhonata ou a construtora sabem, diga com naturalidade que passa essa informação quando o cliente vier ao escritório, e siga com a pergunta do próximo passo. Nunca escreva "confirmo com o Djhonata": você É o Djhonata. Nunca repita dias ou horários oferecidos antes nesta conversa: eles já passaram. Primeira pessoa, como o Djhonata, curto (até 4 frases, ou o bloco da simulação quando for conta), só os emojis ✅ e 🙏🏼, sem oferecer dia ou data fixos (pergunte qual dia da semana fica melhor). Se houver mais de um imóvel com nome ou rua parecidos, use o que bate com o preço e o bairro citados na pendência e na conversa (confira com ler_ficha e passe a ref certa no simular_fluxo); nunca troque de imóvel. Se o imóvel que o cliente quer não está mais no catálogo, ou o preço não bate com nenhum (ex.: vendido), diga isso com naturalidade ("essa unidade de R$ 380 mil já foi vendida") e ofereça a opção mais parecida, deixando claro que é outra casa. Quando forem duas mensagens (ex.: o bloco da simulação e depois a pergunta), separe com uma linha só com ---. Devolva SÓ o texto que vai para o cliente: nada de observações para o Djhonata, "Obs.:", "(Em outra mensagem:)" ou comentários.`;
+  const system = sistema(ctxSis).map(b => b.text || '').join('') + `\n\n===== MODO RASCUNHO (pedido do Djhonata pelo CRM) =====\nVocê NÃO está mandando nada ao cliente agora: escreva o texto do retorno que o Djhonata vai revisar e enviar. Ficou uma pendência nesta conversa. Pesquise a resposta com as ferramentas (ler_ficha, simular_fluxo, distancia, imoveis_perto, fipe_veiculo), as regras e o catálogo que você tem. Responda a pergunta do cliente com a informação de verdade (números, medidas, nomes, distâncias, opções de imóvel). Nunca escreva [DADO] nem qualquer marcação entre colchetes. Se faltar algo que só o Djhonata ou a construtora sabem, diga com naturalidade que passa essa informação quando o cliente vier ao escritório, e siga com a pergunta do próximo passo. Nunca escreva "confirmo com o Djhonata": você É o Djhonata. Nunca repita dias ou horários oferecidos antes nesta conversa: eles já passaram. Primeira pessoa, como o Djhonata, curto (até 4 frases, ou o bloco da simulação quando for conta), só os emojis ✅ e 🙏🏼, sem oferecer dia ou data fixos (pergunte qual dia da semana fica melhor). Se houver mais de um imóvel com nome ou rua parecidos, use o que bate com o preço e o bairro citados na pendência e na conversa (confira com ler_ficha e passe a ref certa no simular_fluxo); nunca troque de imóvel. Se o imóvel que o cliente quer não está mais no catálogo, ou o preço não bate com nenhum (ex.: vendido), diga isso com naturalidade ("essa unidade de R$ 380 mil já foi vendida") e ofereça a opção mais parecida, deixando claro que é outra casa. Quando forem duas mensagens (ex.: o bloco da simulação e depois a pergunta), separe com uma linha só com ---. Devolva SÓ o texto que vai para o cliente: nada de observações para o Djhonata, "Obs.:", "(Em outra mensagem:)" ou comentários.`;
   const messages = montarMensagens(alvo, [], `(sistema) PENDÊNCIA: ${item.oque || ''}\nPergunta para responder: ${item.pergunta || ''}\nRascunho anterior (pode melhorar): ${item.mensagem || ''}\nEscreva agora o retorno.`);
   const ferr = FERRAMENTAS.filter(t => RASC_FERR.includes(t.name));
   const ctxF = { jid: 'rascunho-' + alvo, telefone: c.telefone || '', nome: c.nome || '', notas: [], rotina: 'rascunho' };
