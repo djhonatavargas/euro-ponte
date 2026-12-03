@@ -3883,12 +3883,19 @@ async function iniciarWhatsApp() {
         const atual = (estado.crmStatus || {})[t8];
         const mesmo = c && (atual === c.cat || (c.cat === 'corretor_euro' && atual === 'corretor') || (c.cat === 'corretor' && (estado.equipe || []).includes(t8)));
         const recenteMeu = [...meusRotulos.keys()].some(k => k.endsWith('|' + String(a.labelId)) && (k.startsWith(a.chatId) || (pn && k.startsWith(pn)) || (t8 && (chats[k.split('|')[0]] || {}).telefone && String(chats[k.split('|')[0]].telefone).endsWith(t8))) && Date.now() - meusRotulos.get(k) < 300e3);
-        if (c && tel && !mesmo && !recenteMeu && !etiquetando.rodando) {
+        // 03/12/2026: ao reconectar, o WhatsApp reenvia etiquetas antigas em rajada e isso jogava cliente Perdido de volta para Remarcar visita.
+        // Só vale como troca feita no celular a etiqueta que chega sozinha: espera 8 s e ignora se vieram 4 ou mais juntas, ou se a conexão tem menos de 3 min.
+        const quandoEtq = Date.now(); etqRajada.push(quandoEtq); while (etqRajada.length > 400) etqRajada.shift();
+        const posConexao = !!conectadoDesde && quandoEtq - conectadoDesde < 3 * 60e3;
+        if (c && tel && !mesmo && !recenteMeu && !etiquetando.rodando) setTimeout(() => {
+          const juntas = etqRajada.filter(x => Math.abs(x - quandoEtq) < 8000).length;
+          if (posConexao || juntas >= 4) { log('etiqueta do WhatsApp ignorada (sincronização):', t8, c.cat, posConexao ? 'logo depois de conectar' : juntas + ' juntas'); return; }
+          if ((estado.crmStatus || {})[t8] === c.cat) return;
           const NS = { corretor_euro: 'corretor', atendimento: 'atendimento', novo: 'remarcar', visita: 'visita_marcada', negociacao: 'negociacao', fechado: 'fechado', pausado: 'pausado', semperfil: 'sem_perfil', perdido: 'perdido', desistiu: 'desistiu', corretor: 'corretor', construtor: 'construtor', pessoal: 'pessoal' };
           fs.appendFileSync(path.join(DADOS, 'eventos-crm.jsonl'), JSON.stringify({ rid: 'et' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: new Date().toISOString(), telefone: formatoBR(tel), nome: (chats[a.chatId] || {}).nome || '', novoStatus: NS[c.cat], resultado: 'Etiqueta "' + (etq.labels[String(a.labelId)] || {}).nome + '" colocada no WhatsApp' }) + '\n');
           estado.crmStatus = estado.crmStatus || {}; estado.crmStatus[String(tel).replace(/\D/g, '').slice(-8)] = c.cat; salvarEstado();
           setTimeout(() => garantirEtiquetas().then(ids => definirEtiqueta(a.chatId, c.cat, ids)).catch(() => { }), 3000);   // tira a etiqueta de status antiga
-        }
+        }, 8000);
       }
     });
     s.ev.on('lid-mapping.update', (u) => {
@@ -3901,6 +3908,7 @@ async function iniciarWhatsApp() {
     s.ev.on('contacts.update', (lista) => { for (const c of lista || []) guardarContato(c); });
   } finally { iniciando = false; }
 }
+const etqRajada = [];   // horários das últimas etiquetas recebidas do WhatsApp
 async function resolverLids(s) {
   const lm = s && s.signalRepository && s.signalRepository.lidMapping;
   if (!lm || typeof lm.getPNForLID !== 'function') return;
