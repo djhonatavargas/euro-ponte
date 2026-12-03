@@ -656,7 +656,8 @@ function fotosDoImovel(pasta) {
   const l = [];
   const m = /^- Fotos[^\n]*\n((?:[ \t]+- .+\n?)+)/m.exec(lerTexto(path.join(pasta, 'ficha.md')));
   if (m) for (let x of m[1].split('\n')) { x = x.replace(/^[ \t]+- /, '').trim(); if (!x) continue; l.push(/^https?:/i.test(x) ? x : x.replace(/\\/g, '/').replace(/^[a-z]:\/users\/public\/catalogo\//i, '')); }
-  try { for (const f of fs.readdirSync(path.join(CATALOGO, pasta)).filter(a => EXT_IMG.test(a) && !EH_PROJETO.test(a)).sort()) l.push(pasta + '/' + f); } catch (e) { }
+  // 03/12/2026 (Djhonata): ficha com fotos do Loft (links) = vale só a lista do Loft; as fotos antigas da pasta não entram mais
+  if (!l.some(x => /^https?:/i.test(x))) try { for (const f of fs.readdirSync(path.join(CATALOGO, pasta)).filter(a => EXT_IMG.test(a) && !EH_PROJETO.test(a)).sort()) l.push(pasta + '/' + f); } catch (e) { }
   return [...new Set(l)].filter(c => EXT_IMG.test(c.split('?')[0]) && !EH_PROJETO.test(c));
 }
 function textoRecenteCliente(jid) {   // o que o cliente mandou desde a última resposta
@@ -4186,15 +4187,32 @@ function vidFaltando() {   // imóveis do catálogo (os que estão no CATALOGO.m
   return pastasImoveis().filter(p => p !== 'escritorio' && fs.existsSync(path.join(CATALOGO, p, 'ficha.md')) && !fs.existsSync(path.join(CATALOGO, p, 'video-whatsapp.mp4')))
     .filter(p => { const m = /\(ref (\d+)\)$/.exec(p); return !cat || (m ? new RegExp('\\b' + m[1] + '\\b').test(cat) : cat.toLowerCase().includes(p.toLowerCase())); });
 }
+// 03/12/2026 (Djhonata): fotos do imóvel trocadas no Loft (chegam pela ficha) = o vídeo do WhatsApp é refeito com as fotos novas
+const VID_FOTOS = path.join(DADOS, 'videos-fotos.json');
+function vidFotosLer() { try { return JSON.parse(fs.readFileSync(VID_FOTOS, 'utf8')) || {}; } catch (e) { return {}; } }
+function vidFotosChave(p) { try { return fotosDoImovel(p).slice(0, 8).join('|'); } catch (e) { return ''; } }
+function vidFotosGravar(p) { const s = vidFotosLer(); s[p] = vidFotosChave(p); try { fs.writeFileSync(VID_FOTOS, JSON.stringify(s)); } catch (e) { } }
+function vidFotosMudaram() {   // imóveis com vídeo cujas fotos mudaram desde o último vídeo (na primeira vez só anota, não refaz)
+  const s = vidFotosLer(), out = []; let novo = false;
+  for (const p of pastasImoveis()) {
+    if (p === 'escritorio' || !fs.existsSync(path.join(CATALOGO, p, 'video-whatsapp.mp4'))) continue;
+    const k = vidFotosChave(p); if (!k) continue;
+    if (!(p in s)) { s[p] = k; novo = true; continue; }
+    if (s[p] !== k) out.push(p);
+  }
+  if (novo) try { fs.writeFileSync(VID_FOTOS, JSON.stringify(s)); } catch (e) { }
+  return out;
+}
 async function vidRotina() {
   if (vid.rodando || !fs.existsSync(VID_LIGADO) || !temFfmpeg()) return; vid.parar = false;
   try {
-    for (const p of vidFaltando()) {
+    const refazer = new Set(vidFotosMudaram());
+    for (const p of vidFaltando().concat([...refazer])) {
       if (vid.parar) break;
       if ((vid.erros[p] || {}).n >= 2 && Date.now() - vid.erros[p].em < 12 * 3600e3) continue;
       vid.rodando = p; let r = '';
-      try { r = await vidGerar(p); } catch (e) { r = 'erro: ' + e.message; }
-      if (r === 'ok') { vid.feitos.push(p); delete vid.erros[p]; } else if (r !== 'já tem vídeo') { vid.erros[p] = { n: ((vid.erros[p] || {}).n || 0) + 1, em: Date.now(), msg: r }; log('vídeo: não fiz', p, r); }
+      try { r = await vidGerar(p, refazer.has(p)); } catch (e) { r = 'erro: ' + e.message; }
+      if (r === 'ok') { vid.feitos.push(p); delete vid.erros[p]; vidFotosGravar(p); if (refazer.has(p)) log('vídeo refeito com as fotos novas', p); } else if (r !== 'já tem vídeo') { vid.erros[p] = { n: ((vid.erros[p] || {}).n || 0) + 1, em: Date.now(), msg: r }; log('vídeo: não fiz', p, r); }
       vid.ultima = Date.now();
       await dorme(4000);
     }
@@ -5372,7 +5390,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
             const pr = acharPasta(String(pv.ref)); if (!pr) return json(res, { erro: 'imóvel não encontrado' }, 404);
             if (vid.rodando) return json(res, { erro: 'ocupado com ' + vid.rodando }, 409);
             vid.rodando = pr;
-            vidGerar(pr, !!pv.refazer).then(r => { vid.ultimoPedido = { pasta: pr, resultado: r, em: Date.now() }; if (r === 'ok') vid.feitos.push(pr); }).catch(e => { vid.ultimoPedido = { pasta: pr, resultado: 'erro: ' + e.message, em: Date.now() }; }).finally(() => { vid.rodando = ''; });
+            vidGerar(pr, !!pv.refazer).then(r => { vid.ultimoPedido = { pasta: pr, resultado: r, em: Date.now() }; if (r === 'ok') { vid.feitos.push(pr); vidFotosGravar(pr); } }).catch(e => { vid.ultimoPedido = { pasta: pr, resultado: 'erro: ' + e.message, em: Date.now() }; }).finally(() => { vid.rodando = ''; });
             return json(res, { ok: true, fazendo: pr });
           }
           const falta = vidFaltando();
