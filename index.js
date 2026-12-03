@@ -4572,7 +4572,12 @@ async function garantirEtiquetas0() {
   }
   for (const c of CATS_ETQ) {
     const ach = Object.entries(etq.labels).find(([, l]) => !l.apagada && c.re.test(String(l.nome || '').toLowerCase()));
-    if (ach) { ids[c.cat] = ach[0]; continue; }
+    if (ach) {
+      ids[c.cat] = ach[0];
+      // 03/12/2026: etiqueta criada pela ponte que o WhatsApp nunca confirmou (sem o evento labels.edit, caso "Sem perfil"): manda de novo até aparecer no celular
+      if (!('apagada' in ach[1]) && typeof sock.addLabel === 'function') { try { await sock.addLabel('', { id: ach[0], name: c.nome, color: c.cor, deleted: false }); log('etiqueta reenviada ao WhatsApp', c.nome); } catch (e) { log('reenviar etiqueta', c.nome, e.message); } }
+      continue;
+    }
     if (typeof sock.addLabel !== 'function') continue;
     let novo = 90; while (etq.labels[String(novo)]) novo++;
     try { await sock.addLabel('', { id: String(novo), name: c.nome, color: c.cor, deleted: false }); etq.labels[String(novo)] = { nome: c.nome, cor: c.cor }; ids[c.cat] = String(novo); salvarEtq(); log('etiqueta criada', c.nome); }
