@@ -4585,7 +4585,10 @@ async function garantirEtiquetas0() {
     }
   }
   for (const c of CATS_ETQ) {
-    const ach = Object.entries(etq.labels).find(([, l]) => !l.apagada && c.re.test(String(l.nome || '').toLowerCase()));
+    const achs = Object.entries(etq.labels).filter(([, l]) => !l.apagada && c.re.test(String(l.nome || '').toLowerCase())).sort((x, y) => Number(x[0]) - Number(y[0]));
+    // 03/12/2026 (caso Sem perfil): duas etiquetas para o mesmo status: fica a mais nova (a criada no celular) e a velha da ponte é apagada
+    const ach = achs.length ? achs[achs.length - 1] : null;
+    for (const [vid, vl] of achs.slice(0, -1)) { if (Number(vid) < 90) continue; vl.apagada = true; salvarEtq(); log('etiqueta repetida apagada', vl.nome, vid, '->', ach[0]); try { await sock.addLabel('', { id: vid, name: vl.nome, color: vl.cor, deleted: true }); } catch (e) { log('apagar etiqueta repetida', e.message); } }
     if (ach) {
       ids[c.cat] = ach[0];
       // 03/12/2026: etiqueta criada pela ponte que o WhatsApp nunca confirmou (sem o evento labels.edit, caso "Sem perfil"): manda de novo até aparecer no celular
