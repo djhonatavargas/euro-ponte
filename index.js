@@ -2769,11 +2769,11 @@ async function claude(system, messages, ferramentas = FERRAMENTAS, quem = 'rotin
   throw new Error('API indisponível');
 }
 // custo por conversa (03/12/2026): quem = jid do cliente ou 'rotinas'; u vazio conta uma resposta nova
-function registrarUsoConversa(quem, u) {
+function registrarUsoConversa(quem, u, nome) {
   try {
     const dia = agoraSP().toISOString().slice(0, 10), f = path.join(DADOS, 'uso-conversas.json'), t = lerJson(f, {});
     const d = t[dia] || (t[dia] = {}), c = d[quem] || (d[quem] = { custo: 0, chamadas: 0, respostas: 0, entrada: 0, saida: 0 });
-    if (u) { c.custo = Math.round((c.custo + custoUso(u)) * 1e6) / 1e6; c.chamadas++; c.entrada += (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0); c.saida += u.output_tokens || 0; } else c.respostas++;
+    if (u) { c.custo = Math.round((c.custo + custoUso(u)) * 1e6) / 1e6; c.chamadas++; c.entrada += (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0); c.saida += u.output_tokens || 0; } else { c.respostas++; if (nome) c.nome = String(nome).slice(0, 40); }
     const dias = Object.keys(t).sort(); while (dias.length > 21) delete t[dias.shift()];
     gravarJson(f, t);
   } catch (e) { }
@@ -2906,7 +2906,7 @@ async function responder(f) {
   let usouFerramenta = false, cutucou = 0, corrigiuId = 0;
   try {
   for (let volta = 0; volta < 9; volta++) {
-    if (volta === 0) registrarUsoConversa(f.jid, null);
+    if (volta === 0) registrarUsoConversa(f.jid, null, f.nome);
     const resp = await claude(system, messages, ferramentas, f.jid);
     // o cliente mandou mais mensagem enquanto a IA pensava e nada saiu ainda: descarta e refaz com tudo (ex.: mandou o nome logo depois do "boa tarde")
     if (!saida.length && !usouFerramenta && !f.rotina) {
