@@ -499,7 +499,7 @@ function parcelaEstimada(financiado) {
 function prazoDaObra(f) {   // meses até a entrega e nº de parcelas da entrada (até 3 meses depois da entrega, igual ao CRM)
   const hoje = agoraSP(); let meses = 0;
   if (f.entrega) meses = (f.entrega.ano - hoje.getFullYear()) * 12 + (f.entrega.mes - (hoje.getMonth() + 1));
-  const obra = !f.pronto && meses >= 1;   // pronto: não dá para parcelar a entrada antes das chaves
+  const obra = !f.pronto && meses > 3;   // pronto: não dá para parcelar a entrada antes das chaves; 03/12/2026 (Djhonata): entrega em até 3 meses também é tratada como pronto
   return { hoje, meses, obra, n: obra ? meses + MESES_DEPOIS_ENTREGA : 0 };
 }
 // Balões de fim de ano (regra do Djhonata, 13/11/2026): um reforço todo dezembro (padrão R$ 5 mil), enquanto durarem as parcelas da entrada
