@@ -3714,7 +3714,7 @@ async function fuGerarUm(x) {
   try {
     const jid = acharJid(fuNumero(x.tel) + '@s.whatsapp.net'), temChat = !!chats[jid];
     const system = sistema({ jid: temChat ? jid : '', telefone: x.tel, nome: x.nome, dono: false, notas: [] });
-    const txt = await claudeTexto(system, fuTarefa(x, temChat ? fuConversa(jid) : '') + (x.erro && x.tent > 1 ? '\n\nATENÇÃO: a mensagem anterior foi recusada por este motivo: ' + x.erro + ' Escreva outra sem esse problema.' : ''), 1500);
+    const txt = await claudeTexto(system, fuTarefa(x, temChat ? fuConversa(jid) : '') + (x.erro && x.tent > 1 ? '\n\nATENÇÃO: a mensagem anterior foi recusada por este motivo: ' + x.erro + ' Escreva outra sem esse problema.' + (/parecida demais/.test(x.erro) ? ' Ofereça OUTRO imóvel do catálogo (outra ref) e comece a frase de outro jeito.' : '') + (/JSON|não escreveu a mensagem/.test(x.erro) ? ' Devolva um único JSON válido, com o campo "mensagem" preenchido e sem aspas duplas dentro dos textos.' : '') : ''), 1500);
     const i = txt.indexOf('{'), j = txt.lastIndexOf('}'); if (i < 0 || j < i) { log('follow-up: resposta sem JSON', x.tel, JSON.stringify(String(txt).slice(0, 160))); throw new Error('a IA não devolveu o JSON'); }
     const r = JSON.parse(txt.slice(i, j + 1));
     if (x.status !== 'gerando') return;   // cancelado enquanto a IA pensava (ex.: o cliente voltou a escrever)
@@ -3800,13 +3800,13 @@ async function fuEnviar(x) {   // devolve 'enviado', 'cancelado' ou 'erro'
     try { const [r] = await sock.onWhatsApp(num); if (!r || !r.exists) return fim('erro', 'esse número não tem WhatsApp'); if (r.jid) jid = acharJid(r.jid); } catch (e) { return 'erro'; }
   }
   // 27/11/2026 (Djhonata): o follow-up é oferta de imóvel: o vídeo (ou a foto) do imóvel vai antes do texto, se ele ainda não recebeu esse imóvel
-  if (x.imovel) { try { const pa = acharPasta(String(x.imovel)); if (pa && !(chats[jid] && jaRecebeuImovel(jid, pa))) { const mi = midiaDaOferta(pa), cam = mi.video || mi.foto1 || ''; if (cam) { const rv = await enviarArquivo(jid, cam, '', 'voce', { oferta: pa, followup: true }); if (rv === 'Enviado.') x.pastaEnviada = pa; await dorme(2500); } } } catch (e) { log('follow-up: vídeo do imóvel não foi', x.tel, e.message); } }
+  if (x.imovel) { try { const pa = acharPasta(String(x.imovel)); if (pa) x.pastaOferta = pa; if (pa && !(chats[jid] && jaRecebeuImovel(jid, pa))) { const mi = midiaDaOferta(pa), cam = mi.video || mi.foto1 || ''; if (cam) { const rv = await enviarArquivo(jid, cam, '', 'voce', { oferta: pa, followup: true }); if (rv === 'Enviado.') x.pastaEnviada = pa; await dorme(2500); } } } catch (e) { log('follow-up: vídeo do imóvel não foi', x.tel, e.message); } }
   try { await sock.sendPresenceUpdate('composing', jid); } catch (e) { }
   await dorme(Math.min(9000, 1200 + texto.length * acaso(25, 45)));
   const r = await sock.sendMessage(jid, { text: texto });
   const id = lembrarEnvio(r); ultimoEnvio = Date.now();
   registrarEspelho(jid, { id, autor: 'voce', tipo: 'text', texto, ts: Date.now(), followup: true });
-  anotar(acharJid(jid), 'assistant', '(Djhonata escreveu) ' + (x.pastaEnviada ? `[mandou o vídeo do imóvel "${x.pastaEnviada}"; se o cliente responder "esse", "quero saber mais" ou pedir valor, é DESTE imóvel: use ler_ficha/simular_fluxo com ele, sem perguntar qual] ` : '') + texto);   // 27/11/2026 (Djhonata, caso Raiely): a assistente tem que saber qual imóvel foi no follow-up
+  anotar(acharJid(jid), 'assistant', '(Djhonata escreveu) ' + ((x.pastaEnviada || x.pastaOferta) ? `[${x.pastaEnviada ? 'mandou o vídeo do' : 'esta mensagem oferece o'} imóvel "${x.pastaEnviada || x.pastaOferta}"; se o cliente responder "esse", "quero saber mais" ou pedir valor, é DESTE imóvel: use ler_ficha/simular_fluxo com ele, sem perguntar qual] ` : '') + texto);   // 27/11/2026 (Djhonata, caso Raiely): a assistente tem que saber qual imóvel foi no follow-up
   if (x.pastaEnviada) x.notaImovel = 1;
   if (x.nome && x.tel8) { estado.crmNomes = estado.crmNomes || {}; if (!estado.crmNomes[x.tel8]) { estado.crmNomes[x.tel8] = String(x.nome).slice(0, 60); salvarEstado(); } }
   Object.assign(x, { status: 'enviado', enviadoEm: Date.now(), jid: acharJid(jid), erro: '' }); salvarFu();
