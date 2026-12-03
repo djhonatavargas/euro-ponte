@@ -93,6 +93,7 @@ function normal(n) {
   if (n.startsWith('55') && n.length === 13 && Number(n.slice(2, 4)) >= 31) n = n.slice(0, 4) + n.slice(5);
   return n;
 }
+const visAvisoPend = new Map();   // aviso automático de visita esperando (jid -> timer)
 function lerBloqueados() {
   try { return new Set(fs.readFileSync(path.join(CATALOGO, '_ponte', 'bloqueados.txt'), 'utf8').split(/\s+/).filter(Boolean).map(normal)); }
   catch (e) { return new Set(); }
@@ -1026,6 +1027,8 @@ async function executar(nome, entrada, ctx) {
     }
     if (nome === 'avisar_djhonata') {
       const txt = String(entrada.texto || '').trim(); if (!txt) return 'Aviso vazio: nada enviado.';
+      // 03/12/2026 (Djhonata: "tá vindo repetido"): se a assistente manda o aviso completo da visita, o aviso automático curto não sai
+      if (/visita/i.test(txt) && ctx.jid && visAvisoPend.has(ctx.jid)) { clearTimeout(visAvisoPend.get(ctx.jid)); visAvisoPend.delete(ctx.jid); }
       // 13/11/2026 (pedido do Djhonata): o WhatsApp pessoal dele só recebe o essencial. Projeto que está na pasta, ela mesma manda; dúvida de cliente fica na lista do CRM; aviso só informativo não sai.
       if (/projeto|planta/i.test(txt) && !ctx.dono) { const ult = lerEsp(ctx.jid).filter(m => m.oferta).pop(), pj = ult ? projetosDaPasta(ult.oferta) : []; if (pj.length) return (pj.length > 1 ? `Aviso não enviado: os projetos deste imóvel estão na pasta (${pj.join(' | ')}). Mande você mesmo agora o da unidade que o cliente está negociando (o nome do arquivo diz de qual é; se não souber a unidade, pergunte antes), com enviar_arquivo e uma legenda curta.` : `Aviso não enviado: o projeto deste imóvel está na pasta (${pj[0]}). Mande você mesmo agora, com enviar_arquivo e uma legenda curta.`) + AVISO_INTERNO; }
       const tipoAv = tipoDoAviso(txt);
@@ -1124,7 +1127,9 @@ async function executar(nome, entrada, ctx) {
       if (ctx.jid) aplicarEtiquetaStatus(ctx.jid, 'visita_marcada').catch(() => { });
       if (ctx.notas) ctx.notas.push(trocou ? `[visita remarcada na agenda: de ${minha.replace('T', ' ')} para ${data} ${hh(h)}; a antiga foi cancelada]` : `[visita marcada na agenda: ${data} ${hh(h)}${noImovel}]`);
       log(trocou ? 'agenda: visita remarcada' : 'agenda: visita marcada', ctx.telefone || ctx.jid, trocou ? minha + ' ->' : '', data, hh(h));
-      enviarTexto(DONO + '@s.whatsapp.net', trocou ? `🔁 Visita REMARCADA pela assistente: ${nomeCli}${ctx.telefone ? ' (' + formatoBR(ctx.telefone) + ')' : ''}, de ${minhaTxt} para ${diaTxt(data)} às ${hh(h)}${noImovel}. Vale só a nova; o horário antigo é liberado na agenda.` : `🔔 Visita marcada pela assistente: ${nomeCli}${ctx.telefone ? ' (' + formatoBR(ctx.telefone) + ')' : ''}, ${diaTxt(data)} às ${hh(h)}${noImovel}.`, 'aviso').catch(() => { });
+      { const jA = ctx.jid || 'sem', tA = trocou ? `🔁 Visita REMARCADA pela assistente: ${nomeCli}${ctx.telefone ? ' (' + formatoBR(ctx.telefone) + ')' : ''}, de ${minhaTxt} para ${diaTxt(data)} às ${hh(h)}${noImovel}. Vale só a nova; o horário antigo é liberado na agenda.` : `🔔 Visita marcada pela assistente: ${nomeCli}${ctx.telefone ? ' (' + formatoBR(ctx.telefone) + ')' : ''}, ${diaTxt(data)} às ${hh(h)}${noImovel}.`;
+        if (visAvisoPend.has(jA)) clearTimeout(visAvisoPend.get(jA));
+        visAvisoPend.set(jA, setTimeout(() => { visAvisoPend.delete(jA); enviarTexto(DONO + '@s.whatsapp.net', tA, 'aviso').catch(() => { }); }, 90e3)); }   // espera 90 s: se o aviso completo da assistente sair antes, este não vai
       if (trocou) return `Remarcado: agora vale ${diaTxt(data)} às ${hh(h)}, em nome de ${nomeCli}. A visita antiga (${minhaTxt}) foi cancelada e o horário antigo é liberado sozinho na agenda. Confirme ao cliente só o novo dia, a hora e o endereço (${local ? 'NO IMÓVEL: ' + local + '; o Djhonata encontra ele lá' : 'Rua Dona Francisca, 1222 - Saguaçu'}) e diga que o horário antigo foi cancelado. Não mande o link nem peça comprovante.`;
       return `Marcado na agenda: ${diaTxt(data)} às ${hh(h)}, em nome de ${nomeCli}${noImovel}. Confirme ao cliente o dia, a hora e o endereço (${local ? 'NO IMÓVEL: ' + local + '; diga que o Djhonata encontra ele lá' : 'Rua Dona Francisca, 1222 - Saguaçu'}). Não mande o link nem peça comprovante: já está marcado.`;
     }
