@@ -2208,7 +2208,7 @@ async function enviarArquivo(jid, caminho, legenda, autor = 'ia', extra) {
   const msg = tipo === 'image' ? { image: conteudo, caption: legenda || undefined }
     : tipo === 'video' ? { video: conteudo, caption: legenda || undefined, mimetype: 'video/mp4' }
       : { document: conteudo, fileName: path.basename(caminho), caption: legenda || undefined, mimetype: /\.pdf$/i.test(caminho) ? 'application/pdf' : 'application/octet-stream' };
-  const r = await sock.sendMessage(jid, msg);
+  let r; try { r = await sock.sendMessage(jid, msg); } catch (e) { log('envio de arquivo falhou, tento de novo', jid, e.message); await dorme(4000); r = await sock.sendMessage(jid, msg); }   // 03/12/2026: falha passageira no envio de mídia ("reading 'attrs'") no follow-up
   const id = lembrarEnvio(r);
   registrarEspelho(jid, Object.assign({ id, autor, tipo, texto: legenda || '', arquivo: ref, nomeArquivo: tipo === 'document' ? path.basename(caminho) : undefined, ts: Date.now() }, extra || {}));
   return 'Enviado.';
@@ -4794,6 +4794,8 @@ http.createServer(async (req, res) => {
         const rel = (u.searchParams.get('p') || '').replace(/\\/g, '/').replace(/^\/+/, '');
         const abs = path.resolve(CATALOGO, rel);
         if (!rel || !abs.startsWith(CATALOGO + path.sep)) { res.writeHead(400); return res.end('caminho inválido'); }
+        // 03/12/2026: vídeo refeito pelo servidor (fotos novas do Loft) não é trocado pelo vídeo antigo que está no computador.
+        { const mIn = Number(u.searchParams.get('m') || 0); try { if (/(^|\/)video-whatsapp\.mp4$/.test(rel) && mIn && fs.existsSync(abs) && fs.statSync(abs).mtimeMs / 1000 > mIn + 60) { req.resume(); res.writeHead(200); return res.end('mantido'); } } catch (e) { } }
         fs.mkdirSync(path.dirname(abs), { recursive: true });
         const tmp = abs + '.parcial';
         const w = fs.createWriteStream(tmp);
