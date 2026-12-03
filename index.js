@@ -3933,7 +3933,17 @@ async function iniciarWhatsApp() {
       log('histórico', syncType, progress == null ? '' : progress + '%', (lista || []).length, 'conversas', (contacts || []).length, 'contatos', n, 'mensagens');
       emitir('recarregar', {});
     });
-    s.ev.on('labels.edit', (l) => { if (!l || l.id == null) return; etq.labels[l.id] = { nome: l.name || (etq.labels[l.id] || {}).nome || '', cor: l.color, apagada: !!l.deleted }; salvarEtq(); });
+    s.ev.on('labels.edit', (l) => { if (!l || l.id == null) return; etq.labels[l.id] = { nome: l.name || (etq.labels[l.id] || {}).nome || '', cor: l.color, apagada: !!l.deleted }; salvarEtq();
+      // 03/12/2026 (caso Sem perfil): se o Djhonata cria no celular uma etiqueta com o mesmo nome de uma que a ponte criou e o WhatsApp não mostra, fica a do celular
+      try {
+        const nm = String(l.name || '').trim().toLowerCase();
+        if (!l.deleted && nm) for (const [id, x] of Object.entries(etq.labels)) {
+          if (id === String(l.id) || Number(id) < 90 || x.apagada || String(x.nome || '').trim().toLowerCase() !== nm) continue;
+          x.apagada = true; salvarEtq(); log('etiqueta repetida: fica a do celular', l.name, id, '->', l.id);
+          const so = (typeof s !== 'undefined' && s) || sock; if (so && typeof so.addLabel === 'function') so.addLabel('', { id, name: x.nome, color: x.cor, deleted: true }).catch(() => { });
+        }
+      } catch (e) { }
+    });
     s.ev.on('labels.association', ({ association: a, type }) => {
       if (!a || !a.chatId || a.labelId == null) return;
       const l = new Set(etq.chats[a.chatId] || []); if (type === 'remove') l.delete(String(a.labelId)); else l.add(String(a.labelId));
