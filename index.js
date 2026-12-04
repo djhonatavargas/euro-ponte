@@ -4137,7 +4137,10 @@ async function vidMontar(fotos, tx, saida, dir) {
   const D = 3.2, T = 0.5, DF = 4.4, FPS = 30, n = fotos.length, total = n * (D - T) + DF;
   const seq = fotos.concat([fotos[0]]), args = ['-hide_banner', '-loglevel', 'error', '-y'];
   seq.forEach((f, i) => args.push('-loop', '1', '-framerate', String(FPS), '-t', String(i === n ? DF : D), '-i', f));
-  if (vid.musica) args.push('-stream_loop', '-1', '-i', vid.musica);
+  // 04/12/2026 (Djhonata): pacote de músicas próprias, sem direito autoral (catálogo/_ponte/musica-*.mp3); cada imóvel cai sempre na mesma, variando entre imóveis
+  let pacote = []; try { pacote = fs.readdirSync(path.join(CATALOGO, '_ponte')).filter(x => /^musica-.+\.(mp3|m4a|wav|ogg)$/i.test(x)).sort().map(x => path.join(CATALOGO, '_ponte', x)).filter(x => fs.statSync(x).size > 30000); } catch (e) { }
+  const trilha = pacote.length ? pacote[[...String(saida)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % pacote.length] : vid.musica;
+  if (trilha) args.push('-stream_loop', '-1', '-i', trilha);
   let fc = '';
   seq.forEach((f, i) => {
     const fr = Math.round((i === n ? DF : D) * FPS), z = i % 2 === 0 ? `1+0.06*on/${fr}` : `1.06-0.06*on/${fr}`;
@@ -4162,8 +4165,8 @@ async function vidMontar(fotos, tx, saida, dir) {
     f.push(dt(txt('chame', 'Chame no WhatsApp'), 'Chame no WhatsApp', 'h/2+70', 40, aF, bF));
     fc += `[${ant}]${f.join(',')}[vout]`;
   } else fc += `[${ant}]null[vout]`;
-  if (vid.musica) fc += `;[${n + 1}:a]atrim=0:${total.toFixed(2)},afade=t=in:d=0.4,afade=t=out:st=${(total - 1.6).toFixed(2)}:d=1.6,volume=0.9[aout]`;
-  args.push('-filter_complex', fc, '-map', '[vout]'); if (vid.musica) args.push('-map', '[aout]', '-c:a', 'aac', '-b:a', '96k');
+  if (trilha) fc += `;[${n + 1}:a]atrim=0:${total.toFixed(2)},afade=t=in:d=0.4,afade=t=out:st=${(total - 1.6).toFixed(2)}:d=1.6,volume=0.9[aout]`;
+  args.push('-filter_complex', fc, '-map', '[vout]'); if (trilha) args.push('-map', '[aout]', '-c:a', 'aac', '-b:a', '96k');
   args.push('-t', total.toFixed(2), '-r', String(FPS), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '25', '-pix_fmt', 'yuv420p', '-threads', '2', '-movflags', '+faststart', saida);
   return rodarFfmpeg(args, null, 8 * 60e3);
 }
