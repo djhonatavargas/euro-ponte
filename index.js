@@ -4143,8 +4143,9 @@ async function vidMontar(fotos, tx, saida, dir) {
   if (trilha) args.push('-stream_loop', '-1', '-i', trilha);
   let fc = '';
   seq.forEach((f, i) => {
-    const fr = Math.round((i === n ? DF : D) * FPS), z = i % 2 === 0 ? `1+0.06*on/${fr}` : `1.06-0.06*on/${fr}`;
-    fc += `[${i}:v]split[sa${i}][sb${i}];[sa${i}]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,boxblur=24:4,eq=brightness=-0.12[bg${i}];[sb${i}]scale=1920:1080:force_original_aspect_ratio=decrease[fg${i}];[bg${i}][fg${i}]overlay=(W-w)/2:(H-h)/2,scale=3840:2160,zoompan=z='${z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1280x720:fps=${FPS},setsar=1,format=yuv420p[v${i}];`;
+    // 04/12/2026 (Djhonata: fotos tremendo nos vídeos): o zoompan arredonda a posição a cada quadro e a imagem ia e voltava; o perspective calcula o zoom com fração de pixel (cubic) e o movimento fica liso
+    const fr = Math.round((i === n ? DF : D) * FPS), K = i % 2 === 0 ? `(0.028*in/${fr})` : `(0.028*(1-in/${fr}))`;
+    fc += `[${i}:v]split[sa${i}][sb${i}];[sa${i}]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,boxblur=24:4,eq=brightness=-0.12[bg${i}];[sb${i}]scale=1920:1080:force_original_aspect_ratio=decrease[fg${i}];[bg${i}][fg${i}]overlay=(W-w)/2:(H-h)/2,perspective=x0='W*${K}':y0='H*${K}':x1='W*(1-${K})':y1='H*${K}':x2='W*${K}':y2='H*(1-${K})':x3='W*(1-${K})':y3='H*(1-${K})':interpolation=cubic:eval=frame,scale=1280:720:flags=bicubic,fps=${FPS},setsar=1,format=yuv420p[v${i}];`;
   });
   let ant = 'v0';
   for (let i = 1; i <= n; i++) { fc += `[${ant}][v${i}]xfade=transition=fade:duration=${T}:offset=${(i * (D - T)).toFixed(2)}[x${i}];`; ant = 'x' + i; }
@@ -4204,7 +4205,7 @@ function vidFaltando() {   // imóveis do catálogo (os que estão no CATALOGO.m
 // 03/12/2026 (Djhonata): fotos do imóvel trocadas no Loft (chegam pela ficha) = o vídeo do WhatsApp é refeito com as fotos novas
 const VID_FOTOS = path.join(DADOS, 'videos-fotos.json');
 function vidFotosLer() { try { return JSON.parse(fs.readFileSync(VID_FOTOS, 'utf8')) || {}; } catch (e) { return {}; } }
-function vidFotosChave(p) { try { return fotosDoImovel(p).slice(0, 8).join('|'); } catch (e) { return ''; } }
+function vidFotosChave(p) { try { return 'v2|' + fotosDoImovel(p).slice(0, 8).join('|'); } catch (e) { return ''; } }   // v2 (04/12/2026): movimento liso; a troca de versão refaz todos os vídeos uma vez (o antigo fica como video-anterior-*.mp4)
 function vidFotosGravar(p) { const s = vidFotosLer(); s[p] = vidFotosChave(p); try { fs.writeFileSync(VID_FOTOS, JSON.stringify(s)); } catch (e) { } }
 function vidFotosMudaram() {   // imóveis com vídeo cujas fotos mudaram desde o último vídeo (na primeira vez só anota, não refaz)
   const s = vidFotosLer(), out = []; let novo = false;
