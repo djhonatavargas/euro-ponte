@@ -5399,6 +5399,12 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           if (pv.ligar === true) { fs.writeFileSync(VID_LIGADO, '1'); vidRotina().catch(e => log('vídeos', e.message)); }
           if (pv.ligar === false) { try { fs.unlinkSync(VID_LIGADO); } catch (e) { } vid.parar = true; }
           if (pv.amostra) { const pa2 = acharPasta(String(pv.amostra)); return json(res, { pasta: pa2, jpg: pa2 ? await vidAmostra(pa2) : '' }); }
+          if (pv.ver) {   // 04/12/2026: o CRM toca o vídeo do WhatsApp do imóvel (base64, até 8 MB)
+            const pa3 = acharPasta(String(pv.ver)), fv = pa3 && path.join(CATALOGO, pa3, 'video-whatsapp.mp4');
+            if (!fv || !fs.existsSync(fv)) return json(res, { erro: 'sem vídeo no servidor' }, 404);
+            const st = fs.statSync(fv); if (st.size > 8e6) return json(res, { erro: 'vídeo grande demais', tam: st.size }, 413);
+            return json(res, { pasta: pa3, tam: st.size, em: st.mtimeMs, b64: fs.readFileSync(fv).toString('base64') });
+          }
           if (pv.ref) {
             const pr = acharPasta(String(pv.ref)); if (!pr) return json(res, { erro: 'imóvel não encontrado' }, 404);
             if (vid.rodando) return json(res, { erro: 'ocupado com ' + vid.rodando }, 409);
@@ -5407,7 +5413,9 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
             return json(res, { ok: true, fazendo: pr });
           }
           const falta = vidFaltando();
-          if (pv.com) return json(res, { com: pastasImoveis().filter(x => fs.existsSync(path.join(CATALOGO, x, 'video-whatsapp.mp4'))).map(x => (/ref (\d+)\)$/.exec(x) || [0, x])[1]), sem: falta.map(x => (/ref (\d+)\)$/.exec(x) || [0, x])[1]) });   // 24/11/2026: o CRM mostra quais imóveis têm vídeo no servidor
+          // 04/12/2026: pasta sem "(ref N)" no nome (ex.: rua lapa - boa vista) devolve a ref da ficha, para o CRM achar o imóvel
+          const refP = x => { const m = /ref (\d+)\)$/.exec(x); if (m) return m[1]; const r = /Refer[êe]ncia no sistema:\s*(\d+)/.exec(lerTexto(path.join(x, 'ficha.md')).slice(0, 800)); return r ? r[1] : x; };
+          if (pv.com) return json(res, { com: pastasImoveis().filter(x => fs.existsSync(path.join(CATALOGO, x, 'video-whatsapp.mp4'))).map(refP), sem: falta.map(refP) });   // 24/11/2026: o CRM mostra quais imóveis têm vídeo no servidor
           return json(res, { ligado: fs.existsSync(VID_LIGADO), ffmpeg: temFfmpeg(), rodando: vid.rodando, feitos: vid.feitos.length, faltam: falta.length, lista: falta.slice(0, 160).map(x => (/ref (\d+)\)$/.exec(x) || [0, x])[1]).join(' '), erros: vid.erros, ultimoPedido: vid.ultimoPedido || null, drawtext: vid.drawtext, fonte: path.basename(vid.fonte || ''), musica: vid.musica });
         }
         else if (ac === 'regras_enxugar') {   // texto = JSON { testar: true } só mostra o plano; { desfazer: true } volta a cópia; sem nada, faz a limpeza agora
