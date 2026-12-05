@@ -5720,7 +5720,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           if (p.ver || !Array.isArray(p.msgs)) return json(res, G[id] || { nada: true });
           if (G[id] && G[id].rodando) return json(res, { erro: 'já está respondendo esta conversa' }, 409);
           const msgs = p.msgs.filter(m => m && String(m.texto || '').trim()).slice(-60);
-          if (!msgs.length || msgs[msgs.length - 1].de !== 'cliente') return json(res, { ok: true, nada: true, motivo: 'a última mensagem não é do cliente' });
+          if (!msgs.length || (!p.soWhats && msgs[msgs.length - 1].de !== 'cliente')) return json(res, { ok: true, nada: true, motivo: 'a última mensagem não é do cliente' });   // soWhats (05/12/2026): só chama no WhatsApp, sem responder no Messenger
           let tel = String(p.telefone || '').replace(/\D/g, '');
           if (!tel) for (const m of msgs) if (m.de === 'cliente') { const x = /(?:\+?55)?\s*\(?(\d{2})\)?\s*(9?\d{4})[-.\s]?(\d{4})\b/.exec(String(m.texto)); if (x) tel = x[1] + x[2] + x[3]; }
           if (tel.length > 11 && tel.startsWith('55')) tel = tel.slice(2);
@@ -5735,7 +5735,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
             if (messages[0].role !== 'user') messages.unshift({ role: 'user', content: [{ type: 'text', text: '(início da conversa)' }] });
             messages[0].content[0].text = cab + messages[0].content[0].text;
             const system = sistema(ctx);
-            for (let volta = 0; volta < 9; volta++) {
+            for (let volta = 0; volta < (p.soWhats ? 0 : 9); volta++) {
               const resp = await claude(system, messages, FERRAMENTAS);
               job.custo = Math.round(((job.custo || 0) + custoUso(resp.usage || {})) * 1e4) / 1e4;
               messages.push({ role: 'assistant', content: (resp.content || []).length ? resp.content : [{ type: 'text', text: '(sem resposta)' }] });
@@ -5755,6 +5755,20 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
               if (!resultados.length) break;
               messages.push({ role: 'user', content: resultados });
             }
+            // 05/12/2026 (Djhonata): passou o número no Messenger -> a assistente chama no WhatsApp na hora, com a conversa de lá como contexto
+            if (okTel && !p.semWhats) { estado.msgrZap = estado.msgrZap || {};
+              if (!estado.msgrZap[tel]) { try {
+                let alvo = jid; try { const [ex] = await sock.onWhatsApp('55' + tel); if (!ex || !ex.exists) { job.whatsapp = 'número sem WhatsApp'; log('messenger -> whatsapp', tel, 'sem WhatsApp'); } else alvo = (ex.jid && acharJid(ex.jid)) || jid; } catch (e) { }
+                if (proibidoResponder(alvo, '55' + tel)) job.whatsapp = 'número bloqueado para a assistente';
+                else if (lerConv(alvo).some(it => it.role === 'user' && !/^\[Messenger\]/.test(String(it.texto || '')))) job.whatsapp = 'já conversa no WhatsApp: segue por lá';
+                if (!job.whatsapp) {
+                  estado.msgrZap[tel] = { id, nome, anuncio: String(p.anuncio || '').slice(0, 300), em: Date.now() }; salvarEstado();
+                  { for (const m of msgs) anotar(alvo, m.de === 'cliente' ? 'user' : 'assistant', '[Messenger] ' + String(m.texto).slice(0, 1500)); for (const r of job.respostas) anotar(alvo, 'assistant', '[Messenger] ' + r); }
+                  const instr = `(sistema) [WHATSAPP DEPOIS DO MESSENGER] Este cliente veio do anúncio do Marketplace (${String(p.anuncio || 'imóvel do anúncio').slice(0, 300)}) e passou este WhatsApp no Messenger; a conversa de lá está acima, marcada [Messenger]. Mande AGORA a primeira mensagem aqui no WhatsApp: cumprimente pelo nome, diga que é o Djhonata, do anúncio do Marketplace (o imóvel e o bairro), e retome exatamente o ponto onde a conversa parou, respondendo o que ficou pendente. Pode mandar o vídeo do imóvel com enviar_arquivo. Curto, sem repetir o que já foi dito lá, e termine com UMA pergunta. Ao registrar no CRM, anote "veio do Marketplace (Messenger)".`;
+                  await responder({ jid: alvo, telefone: '55' + tel, nome, dono: false, imagens: [], rotina: instr, extra: { rotina: 'messenger_whatsapp' } });
+                  job.whatsapp = 'chamado no WhatsApp'; log('messenger -> whatsapp', tel, nome);
+                } } catch (e) { job.whatsapp = 'erro: ' + e.message; log('messenger -> whatsapp', tel, e.message); } }
+              else job.whatsapp = 'já chamado no WhatsApp em ' + new Date(estado.msgrZap[tel].em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }); }
           })().catch(e => { job.erro = e.message; log('messenger', e.message); }).finally(() => { job.rodando = false; job.fim = Date.now(); });
           return json(res, { ok: true, comecou: true, telefone: okTel ? tel : '' });
         }
