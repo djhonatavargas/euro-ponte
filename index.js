@@ -593,7 +593,14 @@ function simularFluxo(e) {
     resto = cent(resto - fgtsUsado);
   }
   if (!obra) {
-    if (resto > 0 && nPos) resto = posChaves(resto);
+    // 04/12/2026 (Djhonata, caso Rodrigo Lobo): imóvel pronto ou entregando em até 3 meses, o que faltar da entrada vai direto para o pós-chaves (até 24x), sem esperar o cliente pedir
+    const semPos = /n[ãa]o\s+(?:faz|aceita|trabalha com|tem)\s+p[óo]s[- ]?chaves|sem\s+p[óo]s[- ]?chaves/i.test(JSON.stringify(f || {}));
+    if (resto >= 1 && !semPos) {
+      const lim = nPos || 24, kk = Math.ceil((resto - 0.005) / parcela);
+      const k = Math.max(1, Math.min(lim, kk)), pk = kk <= lim ? acima(resto / k) : parcela, tot = Math.min(resto, cent(pk * k));
+      posLinha = `✅ Pós-chaves: ${k}x de ${brl(pk)} por mês depois da entrega = ${brl(tot)}`; posTxt = `, pós-chaves ${k}x de ${brl(pk)}`;
+      resto = Math.max(0, cent(resto - tot));
+    } else if (resto > 0 && nPos) resto = posChaves(resto);
     if (posLinha) L.push(posLinha);
     if (resto >= 1) { L.push(`✅ Complemento da entrada: ${brl(resto)} (a gente combina como fica: ${posTxt ? 'reforços depois das chaves, FGTS, ou um carro ou moto no negócio' : (/n[ãa]o\s+(?:faz|aceita|trabalha com|tem)\s+p[óo]s[- ]?chaves|sem\s+p[óo]s[- ]?chaves/i.test(JSON.stringify(f || {})) ? 'com FGTS ou um carro ou moto no negócio' : 'com FGTS, um carro ou moto no negócio, ou parcelado depois das chaves, se a construtora aceitar')})`); falta = resto; }
   } else if (resto > 0) {
