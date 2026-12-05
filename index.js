@@ -5721,8 +5721,9 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           if (G[id] && G[id].rodando) return json(res, { erro: 'já está respondendo esta conversa' }, 409);
           const msgs = p.msgs.filter(m => m && String(m.texto || '').trim()).slice(-60);
           if (!msgs.length || (!p.soWhats && msgs[msgs.length - 1].de !== 'cliente')) return json(res, { ok: true, nada: true, motivo: 'a última mensagem não é do cliente' });   // soWhats (05/12/2026): só chama no WhatsApp, sem responder no Messenger
-          let tel = String(p.telefone || '').replace(/\D/g, '');
-          if (!tel) for (const m of msgs) if (m.de === 'cliente') { const x = /(?:\+?55)?\s*\(?(\d{2})\)?\s*(9?\d{4})[-.\s]?(\d{4})\b/.exec(String(m.texto)); if (x) tel = x[1] + x[2] + x[3]; }
+          let tel = '';   // 05/12/2026: vale o ÚLTIMO número que o cliente escreveu (se o primeiro estava errado, ele manda o certo depois)
+          for (const m of msgs) if (m.de === 'cliente') { const x = /(?:\+?55)?\s*\(?(\d{2})\)?[\s.]*(9?\d{4})[-.\s]?(\d{4})\b/.exec(String(m.texto)); if (x) tel = x[1] + x[2] + x[3]; }
+          if (!tel) tel = String(p.telefone || '').replace(/\D/g, '');
           if (tel.length > 11 && tel.startsWith('55')) tel = tel.slice(2);
           const okTel = tel.length === 10 || tel.length === 11, nome = String(p.nome || '').slice(0, 60);
           const jid = okTel ? '55' + tel + '@s.whatsapp.net' : 'msgr' + id + '@messenger';
@@ -5759,7 +5760,8 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
             if (okTel && !p.semWhats) { estado.msgrZap = estado.msgrZap || {};
               if (!estado.msgrZap[tel] || p.refazer) { try {
                 let alvo = jid; try { let [ex] = await sock.onWhatsApp('55' + tel); if ((!ex || !ex.exists) && tel.length === 11 && tel[2] === '9') [ex] = await sock.onWhatsApp('55' + tel.slice(0, 2) + tel.slice(3));   // número antigo cadastrado sem o 9
-                  if (!ex || !ex.exists) { job.whatsapp = 'número sem WhatsApp'; log('messenger -> whatsapp', tel, 'sem WhatsApp'); } else alvo = (ex.jid && acharJid(ex.jid)) || jid; } catch (e) { }
+                  if (!ex || !ex.exists) { job.whatsapp = 'número sem WhatsApp'; log('messenger -> whatsapp', tel, 'sem WhatsApp');
+                    estado.msgrSemZap = estado.msgrSemZap || {}; if (!estado.msgrSemZap[tel]) { estado.msgrSemZap[tel] = Date.now(); salvarEstado(); job.respostas.push('Tentei te chamar no WhatsApp nesse número e não consegui 🙏🏼 Me manda o número certo com DDD?'); } /* 05/12/2026 (Djhonata): avisa no Facebook e pede o certo */ } else alvo = (ex.jid && acharJid(ex.jid)) || jid; } catch (e) { }
                 if (proibidoResponder(alvo, '55' + tel)) job.whatsapp = 'número bloqueado para a assistente';
                 else if (lerConv(alvo).some(it => it.role === 'user' && !/^\[Messenger\]/.test(String(it.texto || '')))) job.whatsapp = 'já conversa no WhatsApp: segue por lá';
                 if (!job.whatsapp) {
@@ -5771,7 +5773,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
                   await responder({ jid: alvo, telefone: '55' + tel, nome, dono: false, imagens: [], rotina: instr, extra: { rotina: 'messenger_whatsapp' } });
                   liberado24h.delete(alvo);
                   const saiu = lerConv(alvo).slice(antes).some(it => it.role === 'assistant');
-                  if (saiu) { job.whatsapp = 'chamado no WhatsApp'; job.respostas.push(`Te chamei no WhatsApp (final ${tel.slice(-4)}) pra gente seguir por lá sobre o imóvel ✅`); }   // 05/12/2026 (Djhonata): avisa no Facebook que chamou lá
+                  if (saiu) { job.whatsapp = 'chamado no WhatsApp'; job.respostas.push('Te chamei no WhatsApp pra gente seguir por lá sobre o imóvel ✅'); }   // 05/12/2026 (Djhonata): avisa no Facebook que chamou lá
                   else { job.whatsapp = 'não saiu no WhatsApp (ver log)'; delete estado.msgrZap[tel]; salvarEstado(); }
                   log('messenger -> whatsapp', tel, nome, job.whatsapp);
                 } } catch (e) { job.whatsapp = 'erro: ' + e.message; log('messenger -> whatsapp', tel, e.message); } }
