@@ -5720,7 +5720,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           if (p.ver || !Array.isArray(p.msgs)) return json(res, G[id] || { nada: true });
           if (G[id] && G[id].rodando) return json(res, { erro: 'já está respondendo esta conversa' }, 409);
           const msgs = p.msgs.filter(m => m && String(m.texto || '').trim()).slice(-60);
-          if (!msgs.length || (!p.soWhats && msgs[msgs.length - 1].de !== 'cliente')) return json(res, { ok: true, nada: true, motivo: 'a última mensagem não é do cliente' });   // soWhats (05/12/2026): só chama no WhatsApp, sem responder no Messenger
+          if (!msgs.length || (!p.soWhats && !p.retomada && msgs[msgs.length - 1].de !== 'cliente')) return json(res, { ok: true, nada: true, motivo: 'a última mensagem não é do cliente' });   // soWhats (05/12/2026): só chama no WhatsApp, sem responder no Messenger
           let tel = '';   // 05/12/2026: vale o ÚLTIMO número que o cliente escreveu (se o primeiro estava errado, ele manda o certo depois)
           for (const m of msgs) if (m.de === 'cliente') { const x = /(?:\+?55)?\s*\(?(\d{2})\)?[\s.]*(9?\d{4})[-.\s]?(\d{4})\b/.exec(String(m.texto)); if (x) tel = x[1] + x[2] + x[3]; }
           if (!tel) tel = String(p.telefone || '').replace(/\D/g, '');
@@ -5730,11 +5730,12 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           const ctx = { jid, telefone: okTel ? '55' + tel : '', nome, dono: false, notas: [], audioAgora: false, rotina: '', veioAnuncio: true, canal: 'messenger', ensaio: !okTel };
           const job = G[id] = { rodando: true, inicio: Date.now(), respostas: [], ferramentas: [], telefone: okTel ? tel : '' };
           (async () => {
-            const cab = '[CANAL: MESSENGER] Cliente chamou pelo Messenger do Facebook, pelo anúncio do Marketplace: ' + String(p.anuncio || 'imóvel não identificado').slice(0, 300) + '. Nome no Facebook: ' + nome + '. ' + (okTel ? 'Telefone informado: ' + tel + '.' : 'Sem telefone.') + '\n\n';
+            const cab = '[CANAL: MESSENGER] Cliente chamou pelo Messenger do Facebook, pelo anúncio do Marketplace: ' + String(p.anuncio || 'imóvel não identificado').slice(0, 300) + '. Nome no Facebook: ' + nome + '. ' + (okTel ? 'Telefone informado: ' + tel + '.' : 'Sem telefone.') + ' No Messenger (Djhonata, 05/12/2026): não ofereça nem prometa vídeo, foto ou planta (aqui não dá para mandar); se ele pedir, diga que manda pelo WhatsApp e peça o número com DDD. Se ele perguntar por outro bairro, confira no CATALOGO.md e mande opções reais; nunca diga que não tem sem conferir.\n\n';
             const messages = [];
             for (const m of msgs) { const role = m.de === 'cliente' ? 'user' : 'assistant', t = String(m.texto).slice(0, 3000), u = messages[messages.length - 1]; if (u && u.role === role) u.content[0].text += '\n' + t; else messages.push({ role, content: [{ type: 'text', text: t }] }); }
             if (messages[0].role !== 'user') messages.unshift({ role: 'user', content: [{ type: 'text', text: '(início da conversa)' }] });
             messages[0].content[0].text = cab + messages[0].content[0].text;
+            if (p.retomada) { const ret = '(sistema) RETOMADA NO MESSENGER (Djhonata, 05/12/2026): o cliente parou de responder há mais de um dia. Mande UMA mensagem curta retomando o ponto em aberto (a pergunta que ficou sem resposta ou o próximo passo), sem repetir o que já foi dito e sem cobrar. Se ele ainda não passou o WhatsApp, peça junto. É a única retomada por aqui.'; const u = messages[messages.length - 1]; if (u.role === 'user') u.content[0].text += '\n\n' + ret; else messages.push({ role: 'user', content: [{ type: 'text', text: ret }] }); }
             const system = sistema(ctx);
             for (let volta = 0; volta < (p.soWhats ? 0 : 9); volta++) {
               const resp = await claude(system, messages, FERRAMENTAS);
@@ -5747,7 +5748,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
                   const en = bl.input || {}; let r;
                   if (bl.name === 'enviar_arquivo' || bl.name === 'mandar_ao_cliente') r = 'No Messenger não vai vídeo, foto nem áudio: as fotos estão no anúncio. Descreva em texto, em 2 linhas, e siga a conversa.';
                   else if (!okTel && ((bl.name === 'agenda_visita' && !/consult|livre|ver/i.test(String(en.acao || ''))) || (bl.name === 'registrar_crm' && /visita/i.test(String(en.novoStatus || ''))))) r = 'FALTA O TELEFONE: no Messenger, peça "Me passa teu telefone com DDD pra eu deixar teu horário reservado?" e só marque depois que ele passar. Não confirme a visita ainda.';
-                  else if (okTel) r = await executar(bl.name, en, ctx);
+                  else if (okTel || (bl.name === 'agenda_visita' && !/^marc/i.test(String(en.acao || '')))) r = await executar(bl.name, en, ctx);   // 05/12/2026: consulta da agenda é a de verdade, mesmo sem telefone
                   else r = await ensaioFerramenta(bl.name, en, ctx);
                   job.ferramentas.push(bl.name + ' ' + JSON.stringify(en).slice(0, 200) + ' => ' + String(r).slice(0, 200));
                   resultados.push({ type: 'tool_result', tool_use_id: bl.id, content: String(r).slice(0, 20000) });
