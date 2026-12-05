@@ -5757,16 +5757,23 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
             }
             // 05/12/2026 (Djhonata): passou o número no Messenger -> a assistente chama no WhatsApp na hora, com a conversa de lá como contexto
             if (okTel && !p.semWhats) { estado.msgrZap = estado.msgrZap || {};
-              if (!estado.msgrZap[tel]) { try {
-                let alvo = jid; try { const [ex] = await sock.onWhatsApp('55' + tel); if (!ex || !ex.exists) { job.whatsapp = 'número sem WhatsApp'; log('messenger -> whatsapp', tel, 'sem WhatsApp'); } else alvo = (ex.jid && acharJid(ex.jid)) || jid; } catch (e) { }
+              if (!estado.msgrZap[tel] || p.refazer) { try {
+                let alvo = jid; try { let [ex] = await sock.onWhatsApp('55' + tel); if ((!ex || !ex.exists) && tel.length === 11 && tel[2] === '9') [ex] = await sock.onWhatsApp('55' + tel.slice(0, 2) + tel.slice(3));   // número antigo cadastrado sem o 9
+                  if (!ex || !ex.exists) { job.whatsapp = 'número sem WhatsApp'; log('messenger -> whatsapp', tel, 'sem WhatsApp'); } else alvo = (ex.jid && acharJid(ex.jid)) || jid; } catch (e) { }
                 if (proibidoResponder(alvo, '55' + tel)) job.whatsapp = 'número bloqueado para a assistente';
                 else if (lerConv(alvo).some(it => it.role === 'user' && !/^\[Messenger\]/.test(String(it.texto || '')))) job.whatsapp = 'já conversa no WhatsApp: segue por lá';
                 if (!job.whatsapp) {
                   estado.msgrZap[tel] = { id, nome, anuncio: String(p.anuncio || '').slice(0, 300), em: Date.now() }; salvarEstado();
-                  { for (const m of msgs) anotar(alvo, m.de === 'cliente' ? 'user' : 'assistant', '[Messenger] ' + String(m.texto).slice(0, 1500)); for (const r of job.respostas) anotar(alvo, 'assistant', '[Messenger] ' + r); }
+                  if (!lerConv(alvo).some(it => /^\[Messenger\]/.test(String(it.texto || '')))) { for (const m of msgs) anotar(alvo, m.de === 'cliente' ? 'user' : 'assistant', '[Messenger] ' + String(m.texto).slice(0, 1500)); for (const r of job.respostas) anotar(alvo, 'assistant', '[Messenger] ' + r); }
                   const instr = `(sistema) [WHATSAPP DEPOIS DO MESSENGER] Este cliente veio do anúncio do Marketplace (${String(p.anuncio || 'imóvel do anúncio').slice(0, 300)}) e passou este WhatsApp no Messenger; a conversa de lá está acima, marcada [Messenger]. Mande AGORA a primeira mensagem aqui no WhatsApp: cumprimente pelo nome, diga que é o Djhonata, do anúncio do Marketplace (o imóvel e o bairro), e retome exatamente o ponto onde a conversa parou, respondendo o que ficou pendente. Pode mandar o vídeo do imóvel com enviar_arquivo. Curto, sem repetir o que já foi dito lá, e termine com UMA pergunta. Ao registrar no CRM, anote "veio do Marketplace (Messenger)".`;
+                  liberado24h.add(alvo);   // quem passou o número pediu o contato: a assistente pode puxar a conversa
+                  const antes = lerConv(alvo).length;
                   await responder({ jid: alvo, telefone: '55' + tel, nome, dono: false, imagens: [], rotina: instr, extra: { rotina: 'messenger_whatsapp' } });
-                  job.whatsapp = 'chamado no WhatsApp'; log('messenger -> whatsapp', tel, nome);
+                  liberado24h.delete(alvo);
+                  const saiu = lerConv(alvo).slice(antes).some(it => it.role === 'assistant');
+                  if (saiu) { job.whatsapp = 'chamado no WhatsApp'; job.respostas.push(`Te chamei no WhatsApp (final ${tel.slice(-4)}) pra gente seguir por lá sobre o imóvel ✅`); }   // 05/12/2026 (Djhonata): avisa no Facebook que chamou lá
+                  else { job.whatsapp = 'não saiu no WhatsApp (ver log)'; delete estado.msgrZap[tel]; salvarEstado(); }
+                  log('messenger -> whatsapp', tel, nome, job.whatsapp);
                 } } catch (e) { job.whatsapp = 'erro: ' + e.message; log('messenger -> whatsapp', tel, e.message); } }
               else job.whatsapp = 'já chamado no WhatsApp em ' + new Date(estado.msgrZap[tel].em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }); }
           })().catch(e => { job.erro = e.message; log('messenger', e.message); }).finally(() => { job.rodando = false; job.fim = Date.now(); });
