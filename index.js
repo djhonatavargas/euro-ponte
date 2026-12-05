@@ -2596,9 +2596,24 @@ const REGRAS_TESTE = path.join(DADOS, 'regras-teste'), CONS_MODELO = ENV.MODELO_
 let consolidacao = { rodando: false };
 const FERR_LER_REGRA = { name: 'ler_regra', description: 'Lê o texto completo das regras aprovadas pelo Djhonata sobre um assunto. Chame ANTES de responder sempre que a conversa tocar num assunto da lista de títulos (entrada, sinal, simulação, parcela, FGTS, visita, agenda, horário, fotos, vídeo, objeção, nome, outra cidade, casal, permuta, crédito aprovado etc.). Pode passar várias palavras ou os números [R..] da lista.', input_schema: { type: 'object', properties: { assunto: { type: 'string' } }, required: ['assunto'] } };
 function tirarMarcacao(t) { return String(t || '').replace(/<\/?(?:antml:)?(?:invoke|parameter|function_calls)\b[^>]*>/g, '').replace(/\n{3,}/g, '\n\n').trim(); }
-function regrasDemanda() { return enxBlocos(lerTexto('MELHORIAS-APROVADAS.md')).filter(b => b.regra).map((b, i) => ({ id: 'R' + i, titulo: enxTitulo(b.texto), texto: b.texto })); }
+// 04/12/2026: as 9 seções têm regras em linha ("- ") e em parágrafo (O CAMINHO DA CONTA, COMO CONVIDAR, DESISTIU NA HORA...). Cada bloco entre linhas em branco
+// é uma unidade; bloco que começa com um parágrafo (cabeçalho) e segue com itens fica inteiro, para o item não perder o contexto.
+function regrasDemanda() {
+  const out = []; let sec = '', blk = [];
+  const push = (linhas) => { const tx = linhas.join('\n').trim(); if (tx) out.push({ id: 'R' + out.length, sec, titulo: enxTitulo(linhas[0].replace(/^\d+\.\s*/, '')), texto: tx }); };
+  const fim = () => { if (!blk.length) return; if (!/^- /.test(blk[0]) && blk.length > 1) push(blk); else blk.forEach(l => push([l])); blk = []; };
+  for (const l of lerTexto('MELHORIAS-APROVADAS.md').split('\n')) {
+    if (/^#{1,6} /.test(l)) { fim(); if (/^## /.test(l)) sec = l.replace(/^#+\s*/, ''); continue; }
+    if (!l.trim()) { fim(); continue; }
+    blk.push(l);
+  }
+  fim();
+  return out.filter(r => r.sec);   // o parágrafo de abertura do arquivo (antes da seção 1) não é regra
+}
 function indiceDemanda() {
-  return 'REGRAS APROVADAS PELO DJHONATA (valem tanto quanto as regras principais e, quando são mais novas, valem acima delas). Aqui vai só o TÍTULO de cada uma. Antes de responder, chame ler_regra com o assunto da mensagem do cliente (pode chamar mais de uma vez) e siga o texto completo que voltar.\n' + regrasDemanda().map(r => `- [${r.id}] ${r.titulo}`).join('\n');
+  let txt = 'REGRAS APROVADAS PELO DJHONATA (valem tanto quanto as regras principais e, quando são mais novas, valem acima delas). Aqui vai só o TÍTULO de cada uma, por assunto. Antes de responder, chame ler_regra com o assunto da mensagem do cliente ou os números [R..] (pode chamar mais de uma vez; vale chamar sempre que for falar de entrada, conta, parcela, convite, horário ou objeção) e siga o texto completo que voltar.', sec = null;
+  for (const r of regrasDemanda()) { if (r.sec !== sec) { sec = r.sec; txt += `\n## ${sec}`; } txt += `\n- [${r.id}] ${r.titulo}`; }
+  return txt;
 }
 function lerRegraDemanda(e) {
   const rs = regrasDemanda(), q = semAcento(String(e.assunto || '')).toLowerCase();
