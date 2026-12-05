@@ -303,6 +303,8 @@ function sistema(ctx) {
     // Economia (pedido do Djhonata, 16/11/2026): acima de 100 mil tokens de entrada o Haiku cobra 5x. Não vai para a IA o que está repetido:
     // as 51 perguntas do AGENTS.md (estão na BASE-RESPOSTAS.md, que vale mais), os gatilhos do sistema antigo e as seções 13 a 19, que são cópia mais velha das do REGRAS-ATENDIMENTO.md.
     if (f === 'AGENTS.md') t = enxugarAgents(t, lerTexto('REGRAS-ATENDIMENTO.md'), lerTexto('BASE-RESPOSTAS.md'));
+    // 05/12/2026 (Djhonata aprovou depois do teste de 04/12: uns 30 mil tokens a menos por resposta): as melhorias vão só pelo título; o texto ela lê com ler_regra
+    if (f === 'MELHORIAS-APROVADAS.md' && !(ctx.regrasAlt && typeof ctx.regrasAlt[f] === 'string') && regrasDemandaLigado(ctx)) t = indiceDemanda();
     if (f === 'CATALOGO.md') { catTxt = enxugarCatalogo(t); continue; }
     if (t) partes.push(`\n\n===== ${f} =====\n${t}`);
   }
@@ -853,6 +855,7 @@ setTimeout(() => geoRotina().catch(e => log('geo', e.message)), 90e3);
 
 async function executar(nome, entrada, ctx) {
   try {
+    if (nome === 'ler_regra') return lerRegraDemanda(entrada || {});
     if (nome === 'distancia') {
       const p = acharPasta(entrada.imovel || ''); if (!p) return 'Imóvel não encontrado no catálogo. Confira a ref no CATALOGO.md.';
       const NAO_SEI = 'Não consegui calcular o trajeto agora. NÃO diga que é perto nem que é longe: diga que vai confirmar o tempo de trajeto e siga o atendimento.';
@@ -914,7 +917,7 @@ async function executar(nome, entrada, ctx) {
       // Depois do fluxo (decisão do Djhonata, 13/11/2026): UMA pergunta aberta; nos ajustes, mexe só no que o cliente falou, uma pergunta por vez.
       const comoAjustar = ' Se ele disser que ficou pesado, descubra O QUE pesa (a parcela, o reforço de fim de ano ou o valor na entrega das chaves) e refaça mexendo só nisso: parcela = o que ele consegue por mês; balao = 0 se não consegue reforço no fim do ano; reforco = 0 (ou o valor que consegue) e pos_chaves = 24 se não consegue o valor na entrega das chaves.';
       let depois;
-      if (!repetida) depois = 'feche com o CONVITE PRO ESCRITÓRIO COM DOIS HORÁRIOS (regra FECHAR O BLOCO COM 2 HORÁRIOS, Djhonata 28/11/2026): em TEXTO curto, sem emoji, usando o nome dele, numa mensagem só, mais ou menos assim: "Rodrigo, pra fechar essa conta certinho com a tua renda, vem aqui no escritório. Que dia fica melhor pra ti, sábado de manhã ou algum dia depois do trabalho?". Se o cliente JÁ disse o dia ou o horário que pode, não pergunte: pegue com agenda_visita dois horários livres dentro do que ele disse e ofereça os dois (regra PERGUNTE O DIA ANTES DOS HORÁRIOS, Djhonata 30/11/2026). Quando ele responder o dia, ofereça dois horários livres nesse dia. NUNCA termine só com "essa conta cabe pra ti?". NÃO pergunte "O que pesa mais, o sinal ou a parcela?" nem "O que você achou desse fluxo?". Não pergunte de renda, FGTS, carteira assinada nem onde ele mora';
+      if (!repetida) depois = 'feche com o CONVITE PRO ESCRITÓRIO COM DOIS HORÁRIOS (regra FECHAR O BLOCO COM 2 HORÁRIOS, Djhonata 28/11/2026): em TEXTO curto, sem emoji, usando o nome dele, numa mensagem só, mais ou menos assim: "Rodrigo, pra fechar essa conta certo com a tua renda, vem aqui no escritório. Que dia fica melhor pra ti, sábado de manhã ou algum dia depois do trabalho?". Se o cliente JÁ disse o dia ou o horário que pode, não pergunte: pegue com agenda_visita dois horários livres dentro do que ele disse e ofereça os dois (regra PERGUNTE O DIA ANTES DOS HORÁRIOS, Djhonata 30/11/2026). Quando ele responder o dia, ofereça dois horários livres nesse dia. NUNCA termine só com "essa conta cabe pra ti?". NÃO pergunte "O que pesa mais, o sinal ou a parcela?" nem "O que você achou desse fluxo?". Não pergunte de renda, FGTS, carteira assinada nem onde ele mora';
       else if (r.falta >= 1 && !r.temPos) depois = `diga que ficam faltando ${brl(r.falta)} e proponha parcelar esse valor depois das chaves (ex.: "Vamos fazer um pós-chaves então?"). Se ele topar, chame simular_fluxo de novo com os mesmos números e pos_chaves = 24 (a ferramenta usa só as parcelas que precisar)`;
       else if (r.falta >= 1) depois = `diga que ainda ficam ${brl(r.falta)} para combinar e pergunte SÓ como ele prefere acertar esse valor: um pouco mais de sinal, um reforço no fim do ano ou um valor na entrega das chaves`;
       else if (r.entregaMin) depois = `explique que, para a conta fechar, ficam ${brl(r.naEntrega)} na entrega das chaves (é o mínimo: "pelo menos ${brl(r.naEntrega)} você precisa dar na entrega das chaves") e pergunte SÓ se assim fica bom para ele`;
@@ -2526,7 +2529,8 @@ async function rodarEnsaio(p) {
   const ctx = { jid, telefone: '', nome: String(p.nome || ''), dono: false, notas: [], audioAgora: !!p.audio, rotina: '', ensaio: true, veioAnuncio: /an[uú]ncio/i.test(String((p.msgs || [])[0] || '')) };
   if (p.alt) { ctx.regrasAlt = {}; for (const f of ARQS_REGRAS) { try { ctx.regrasAlt[f] = fs.readFileSync(path.join(REGRAS_TESTE, f), 'utf8'); } catch (e) { } } ensaio.alt = Object.keys(ctx.regrasAlt); }
   let ferr = FERRAMENTAS;   // 26/11/2026: teste das regras sob demanda (só o título de cada melhoria vai junto; o texto ela lê com ler_regra)
-  if (p.demanda) { ctx.regrasAlt = Object.assign(ctx.regrasAlt || {}, { 'MELHORIAS-APROVADAS.md': indiceDemanda() }); ferr = FERRAMENTAS.concat([FERR_LER_REGRA]); ensaio.demanda = true; ctx.demanda = true; }
+  if (p.demanda === false) { ctx.semDemanda = true; ferr = FERRAMENTAS.filter(t => t.name !== 'ler_regra'); }   // 05/12/2026: o modo sob demanda está no ar; demanda:false testa o modo antigo (texto inteiro)
+  else { ensaio.demanda = regrasDemandaLigado(ctx) || !!p.demanda; ctx.demanda = ensaio.demanda; if (p.demanda && !regrasDemandaLigado(ctx)) ctx.regrasAlt = Object.assign(ctx.regrasAlt || {}, { 'MELHORIAS-APROVADAS.md': indiceDemanda() }); if (!ctx.demanda) ferr = FERRAMENTAS.filter(t => t.name !== 'ler_regra'); }
   const system = sistema(ctx), messages = [];
   let etapaFu = 0;
   const ENSAIO_FU = [
@@ -2598,6 +2602,8 @@ const FERR_LER_REGRA = { name: 'ler_regra', description: 'Lê o texto completo d
 function tirarMarcacao(t) { return String(t || '').replace(/<\/?(?:antml:)?(?:invoke|parameter|function_calls)\b[^>]*>/g, '').replace(/\n{3,}/g, '\n\n').trim(); }
 // 04/12/2026: as 9 seções têm regras em linha ("- ") e em parágrafo (O CAMINHO DA CONTA, COMO CONVIDAR, DESISTIU NA HORA...). Cada bloco entre linhas em branco
 // é uma unidade; bloco que começa com um parágrafo (cabeçalho) e segue com itens fica inteiro, para o item não perder o contexto.
+function regrasDemandaLigado(ctx) { return !ctx.semDemanda && !ctx.dono && estado.regrasDemanda !== false; }   // desliga pelo painel: acao regras_demanda, texto {"ligar": false}
+FERRAMENTAS.push(FERR_LER_REGRA);
 function regrasDemanda() {
   const out = []; let sec = '', blk = [];
   const push = (linhas) => { const tx = linhas.join('\n').trim(); if (tx) out.push({ id: 'R' + out.length, sec, titulo: enxTitulo(linhas[0].replace(/^\d+\.\s*/, '')), texto: tx }); };
@@ -3105,7 +3111,7 @@ const RE_COMPROU_OUTRO = /\b(ja )?(comprei|compramos)\b.{0,40}\b(casa|ap|apto|ap
 // ---------- rascunho das pendências (23/11/2026, Djhonata: "eu preciso que venha a informação, não fique ali o [DADO]") ----------
 // O CRM pede o retorno de uma pendência; a assistente pesquisa com as ferramentas de consulta (ficha, simulação, distância, imóveis perto, FIPE),
 // com todas as regras dela, e devolve SÓ o texto. Nada é enviado ao cliente: quem manda é o Djhonata, no botão Enviar.
-const RASC_FERR = ['ler_ficha', 'simular_fluxo', 'distancia', 'imoveis_perto', 'fipe_veiculo'];
+const RASC_FERR = ['ler_ficha', 'simular_fluxo', 'distancia', 'imoveis_perto', 'fipe_veiculo', 'ler_regra'];
 const rascunhos = { fila: [], rodando: false, prontos: {} };
 async function rascunhoFazer(item) {
   const alvo = item.jid;
@@ -5462,6 +5468,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           regrasEnxugar({ testar: !!pe.testar }).then(r => { gravarJson(path.join(DADOS, 'regras-limpeza-ultimo-pedido.json'), r); }).catch(e => { gravarJson(path.join(DADOS, 'regras-limpeza-ultimo-pedido.json'), { erro: e.message }); });
           return json(res, { ok: true, rodando: true });
         }
+        else if (ac === 'regras_demanda') { let p = {}; try { p = JSON.parse(String(b.texto || '{}')) || {}; } catch (e) { } if (typeof p.ligar === 'boolean') { estado.regrasDemanda = p.ligar; salvarEstado(); log('regras sob demanda', p.ligar ? 'ligadas' : 'desligadas'); } return json(res, { ligado: estado.regrasDemanda !== false, unidades: regrasDemanda().length, indice: indiceDemanda().length }); }
         else if (ac === 'regras_enxugar_ver') return json(res, lerJson(path.join(DADOS, 'regras-limpeza-ultimo-pedido.json'), { aguardando: true }));
         else if (ac === 'semana') {   // 24/11/2026 (pente fino do Djhonata): conversas com a assistente desde uma data, em texto curto. texto = JSON { desde (ms), pular, limite, max }
           let p = {}; try { p = JSON.parse(String(b.texto || '{}')); } catch (e) { }
