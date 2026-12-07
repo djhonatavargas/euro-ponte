@@ -5119,7 +5119,10 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           return json(res, { ok: true, status: estado.statusPost || null });
         } else if (ac === 'narrar') {   // fala com a voz do WhatsApp, sem fundo, em mp3 base64 (narração de vídeo)
           if (!ELEVEN_KEY) return json(res, { erro: 'sem chave da ElevenLabs' }, 409);
-          const cfgN = vozCfg(); const limpoN = falaHumana(String(b.texto || '')).slice(0, 2500);
+          // 07/12/2026 (Djhonata): vídeos de personagem; texto pode ser JSON { fala, voz, modelo, stability, similarity, style, speed, tag } para usar outra voz da conta
+          let pN = null; const txN = String(b.texto || '').trim(); if (txN.startsWith('{')) { try { pN = JSON.parse(txN); } catch (e) { return json(res, { erro: 'JSON inválido' }, 400); } }
+          const cfgN = Object.assign({}, vozCfg(), pN && /^[A-Za-z0-9]{10,40}$/.test(String(pN.voz || '')) ? { voz: pN.voz, tag: '' } : {}, pN ? Object.fromEntries(['modelo', 'stability', 'similarity', 'style', 'speed', 'tag'].filter(k => pN[k] !== undefined).map(k => [k, pN[k]])) : {});
+          const limpoN = falaHumana(String(pN ? pN.fala || '' : txN)).slice(0, 2500);
           if (!limpoN) return json(res, { erro: 'texto vazio' }, 400);
           const modeloN = cfgN.modelo || ELEVEN_MODELO; const corpoN = { text: cfgN.tag && /^eleven_v[34]/.test(modeloN) ? String(cfgN.tag).trim() + ' ' + limpoN : limpoN, model_id: modeloN };
           const vsN = ajustesVoz(cfgN, modeloN); if (Object.keys(vsN).length) corpoN.voice_settings = vsN;
@@ -5127,6 +5130,12 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           if (!rN.ok) return json(res, { erro: 'ElevenLabs ' + rN.status + ' ' + (await rN.text()).slice(0, 200) }, 502);
           const bufN = Buffer.from(await rN.arrayBuffer());
           return json(res, { ok: true, modelo: modeloN, fala: limpoN, mp3: bufN.toString('base64') });
+        } else if (ac === 'vozes') {   // 07/12/2026: lista as vozes da conta da ElevenLabs (nome, id, rótulos) para escolher voz de personagem
+          if (!ELEVEN_KEY) return json(res, { erro: 'sem chave da ElevenLabs' }, 409);
+          const rV = await fetch('https://api.elevenlabs.io/v1/voices', { headers: { 'xi-api-key': ELEVEN_KEY } });
+          if (!rV.ok) return json(res, { erro: 'ElevenLabs ' + rV.status }, 502);
+          const jV = await rV.json();
+          return json(res, { ok: true, vozes: (jV.voices || []).map(v => ({ id: v.voice_id, nome: v.name, categoria: v.category, rotulos: v.labels || {}, descricao: String(v.description || '').slice(0, 120) })) });
         } else if (ac === 'voz_info') {
           return json(res, { cfg: vozCfg(), padrao: VOZ_PADRAO, vozNova: estado.vozNova || null, teste: estado.vozTeste || null, clonagem: estado.vozClonagem || null, testando: testandoVoz, voz });
         } else if (ac === 'voz_teste') {   // manda as versões no WhatsApp do Djhonata (em segundo plano); texto = frase do teste ou JSON {fala, versoes}
