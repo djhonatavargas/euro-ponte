@@ -5130,6 +5130,16 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           if (!rN.ok) return json(res, { erro: 'ElevenLabs ' + rN.status + ' ' + (await rN.text()).slice(0, 200) }, 502);
           const bufN = Buffer.from(await rN.arrayBuffer());
           return json(res, { ok: true, modelo: modeloN, fala: limpoN, mp3: bufN.toString('base64') });
+        } else if (ac === 'voz_trocar') {   // 07/12/2026 (Djhonata): troca a voz de um áudio (fala para fala) mantendo o ritmo, para vídeo de personagem; texto JSON { url (Drive), voz, modelo }
+          if (!ELEVEN_KEY) return json(res, { erro: 'sem chave da ElevenLabs' }, 409);
+          let pT = null; try { pT = JSON.parse(String(b.texto || '')); } catch (e) { return json(res, { erro: 'JSON inválido' }, 400); }
+          if (!pT || !/^https:\/\/drive\.(usercontent\.)?google\.com\//.test(String(pT.url || '')) || !/^[A-Za-z0-9]{10,40}$/.test(String(pT.voz || ''))) return json(res, { erro: 'url do Drive e voz são obrigatórios' }, 400);
+          const rA = await fetch(String(pT.url)); if (!rA.ok) return json(res, { erro: 'áudio ' + rA.status }, 502);
+          const bA = Buffer.from(await rA.arrayBuffer()); if (bA.length < 1000 || bA.length > 12e6) return json(res, { erro: 'áudio com tamanho inválido' }, 413);
+          const fdT = new FormData(); fdT.append('audio', new Blob([bA], { type: 'audio/mpeg' }), 'fala.mp3'); fdT.append('model_id', String(pT.modelo || 'eleven_multilingual_sts_v2')); fdT.append('remove_background_noise', 'true');
+          const rS = await fetch('https://api.elevenlabs.io/v1/speech-to-speech/' + pT.voz + '?output_format=mp3_44100_128', { method: 'POST', headers: { 'xi-api-key': ELEVEN_KEY }, body: fdT });
+          if (!rS.ok) return json(res, { erro: 'ElevenLabs ' + rS.status, detalhe: String(await rS.text()).slice(0, 300) }, 502);
+          return json(res, { ok: true, mp3: Buffer.from(await rS.arrayBuffer()).toString('base64') });
         } else if (ac === 'vozes') {   // 07/12/2026: lista as vozes da conta da ElevenLabs (nome, id, rótulos) para escolher voz de personagem
           if (!ELEVEN_KEY) return json(res, { erro: 'sem chave da ElevenLabs' }, 409);
           const rV = await fetch('https://api.elevenlabs.io/v1/voices', { headers: { 'xi-api-key': ELEVEN_KEY } });
