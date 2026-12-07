@@ -320,12 +320,14 @@ function sistema(ctx) {
   const comercialEsc = (() => { const dw = d.getDay(), hh = d.getHours(); return (dw >= 1 && dw <= 5 && hh >= 8 && hh < 19) || (dw === 6 && hh >= 8 && hh < 16); })();   // 27/11/2026: igual ao horário das visitas   // 26/11/2026 (Djhonata): tu é o Djhonata; no horário comercial ele está no escritório
   let din = `Agora: ${dia}, ${hora} (horário de Joinville). ${comercialEsc ? 'Horário comercial: fale "aqui no escritório".' : 'Fora do horário comercial: fale "lá no escritório eu te mostro", nunca "aqui no escritório".'} Tu é o Djhonata: nunca fale dele em terceira pessoa (nada de "avisei o Djhonata").\nConversa com: ${ctx.nome || 'nome não informado'} — WhatsApp ${ctx.telefone ? formatoBR(ctx.telefone) : 'desconhecido'}.`;
   din += `\nRegra de segurança do número: escreva cada resposta com suas palavras para este cliente; não copie textos prontos idênticos aos de outras conversas (varie saudação e frases). Mensagens curtas, uma ideia por mensagem, sem excesso de links.`;
+  const grpAudio = testeAudioGrupo(ctx);   // 07/12/2026: registra o grupo do teste de áudio (A ou B) já na primeira resposta
   if (!ELEVEN_KEY) din += `\nÁudio com a voz do Djhonata: indisponível agora. Responda só em texto (não use [[tts:...]]).`;
   else if (!ctx.dono) {
     const pref = (estado.prefAudio || {})[ctx.jid] || 0;
     if (pref < 0) din += `\nEste cliente pediu para não receber áudio: responda só em texto.`;
     else if (pref > 0) din += `\nEste cliente pediu para conversar por ÁUDIO: responda em áudio ([[tts:...]]) sempre que for explicar algo; texto só para link, endereço, valores para conferir ou confirmação curta.`;
     else if (ctx.audioAgora) din += `\nO cliente mandou ÁUDIO agora: responda em ÁUDIO ([[tts:...]]). No áudio, fale o nome por extenso em vez da sigla ("Fundo de Garantia", não "FGTS"; "imposto de transmissão", não "ITBI"). Decisão do Djhonata em 12/11/2026, que vale acima da parte "pergunta rápida vai em texto" da regra ÁUDIO OU TEXTO: explicação vai em áudio e pergunta também ("qual bairro vocês preferem?", "quanto você consegue dar de sinal?"). Em texto fica só a confirmação curta, de uma linha ("Combinado!", "Fechado ✅"), e o que é para conferir ou tocar: link, endereço, valores, o bloco da simulação e a legenda do imóvel, sempre em mensagem de texto separada, depois do áudio.`;
+    else if (grpAudio === 'A') din += `\nTESTE DE ÁUDIO (decisão do Djhonata em 07/12/2026, vale acima da regra ÁUDIO OU TEXTO só nestes 3 momentos): mande em ÁUDIO ([[tts:...]]), curto (até uns 30 segundos), (1) a sua PRIMEIRA resposta desta conversa, se apresentando e respondendo o que ele perguntou; (2) quando passar a ENTRADA e como fica o pagamento (explique em áudio; os valores e o bloco da conta vão também em texto, numa mensagem separada depois do áudio); (3) o CONVITE para o escritório (os horários e o endereço vão também em texto depois). Fora desses 3 momentos, responda em texto como sempre. No áudio, fale o nome por extenso em vez da sigla ("Fundo de Garantia", não "FGTS").`;
   }
   if (ctx.dono) {
     din += `\nATENÇÃO: quem está escrevendo é o próprio Djhonata (dono), pelo WhatsApp pessoal dele. Ele NÃO é cliente: não se apresente, não mande agenda, material nem endereço para ele.
@@ -1242,6 +1244,21 @@ function guardarChat(ch) {
 }
 function salvarChats() { clearTimeout(salvarChatsTimer); salvarChatsTimer = setTimeout(() => gravarJson(CHATS_F, chats), 800); }
 function arqEsp(jid) { return path.join(ESPELHO, jid.replace(/[^0-9a-zA-Z@._-]/g, '_') + '.json'); }
+/* 07/12/2026 (Djhonata): teste de 2 semanas para ver se áudio ajuda a marcar visita. Só leads novos (1ª mensagem entre 07/12 09h e 21/12 09h).
+   Grupo A (último dígito do número do chat par): áudio em 3 momentos (primeira resposta, a conta, o convite). Grupo B: texto, como sempre. */
+const TESTE_AUDIO_INI = Date.parse('2026-12-07T12:00:00Z'), TESTE_AUDIO_FIM = Date.parse('2026-12-21T12:00:00Z');
+function testeAudioGrupo(ctx) {
+  try {
+    if (!ctx || !ctx.jid || ctx.dono || ctx.ensaio || ctx.canal === 'messenger' || Date.now() > TESTE_AUDIO_FIM + 30 * 864e5) return '';
+    const dig = String(ctx.jid).split('@')[0].replace(/\D/g, ''); if (!dig) return '';
+    const l = lerEsp(ctx.jid); const t0 = l.length ? (Number(l[0].ts) || Date.now()) : Date.now();
+    if (t0 < TESTE_AUDIO_INI || t0 > TESTE_AUDIO_FIM) return '';
+    const g = Number(dig.slice(-1)) % 2 === 0 ? 'A' : 'B';
+    estado.testeAudio = estado.testeAudio || {};
+    if (!estado.testeAudio[ctx.jid]) { estado.testeAudio[ctx.jid] = { g, em: Date.now(), nome: String(ctx.nome || ''), tel: String(ctx.telefone || '') }; salvarEstado(); log('teste-audio: grupo', g, ctx.nome || '', ctx.telefone || ctx.jid); }
+    return g;
+  } catch (e) { return ''; }
+}
 function lerEsp(jid) { return lerJson(arqEsp(jid), []); }
 // ---- Sinais da conversa para a pontuação "Quentes" do CRM: só o que aconteceu de fato na conversa (sem IA) ----
 const RE_S_IMOVEL = /^\s*✨|💰\s*R\$/;
