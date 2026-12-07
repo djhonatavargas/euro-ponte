@@ -327,7 +327,7 @@ function sistema(ctx) {
     if (pref < 0) din += `\nEste cliente pediu para não receber áudio: responda só em texto.`;
     else if (pref > 0) din += `\nEste cliente pediu para conversar por ÁUDIO: responda em áudio ([[tts:...]]) sempre que for explicar algo; texto só para link, endereço, valores para conferir ou confirmação curta.`;
     else if (ctx.audioAgora) din += `\nO cliente mandou ÁUDIO agora: responda em ÁUDIO ([[tts:...]]). No áudio, fale o nome por extenso em vez da sigla ("Fundo de Garantia", não "FGTS"; "imposto de transmissão", não "ITBI"). Decisão do Djhonata em 12/11/2026, que vale acima da parte "pergunta rápida vai em texto" da regra ÁUDIO OU TEXTO: explicação vai em áudio e pergunta também ("qual bairro vocês preferem?", "quanto você consegue dar de sinal?"). Em texto fica só a confirmação curta, de uma linha ("Combinado!", "Fechado ✅"), e o que é para conferir ou tocar: link, endereço, valores, o bloco da simulação e a legenda do imóvel, sempre em mensagem de texto separada, depois do áudio.`;
-    else if (grpAudio === 'A') din += `\nTESTE DE ÁUDIO (decisão do Djhonata em 07/12/2026, vale acima da regra ÁUDIO OU TEXTO só nestes 3 momentos): mande em ÁUDIO ([[tts:...]]), curto (até uns 30 segundos), (1) a sua PRIMEIRA resposta desta conversa, se apresentando e respondendo o que ele perguntou; (2) quando passar a ENTRADA e como fica o pagamento (explique em áudio; os valores e o bloco da conta vão também em texto, numa mensagem separada depois do áudio); (3) o CONVITE para o escritório (os horários e o endereço vão também em texto depois). Fora desses 3 momentos, responda em texto como sempre. No áudio, fale o nome por extenso em vez da sigla ("Fundo de Garantia", não "FGTS").`;
+    else if (grpAudio === 'A') din += `\nTESTE DE ÁUDIO (decisão do Djhonata em 07/12/2026, vale acima da regra ÁUDIO OU TEXTO só nestes 3 momentos): mande em ÁUDIO ([[tts:...]]), curto (até uns 30 segundos), (1) a sua PRIMEIRA resposta desta conversa (lead novo), se apresentando e respondendo o que ele perguntou, ou a primeira resposta quando ele volta a falar depois de um follow-up ou oferta; (2) quando passar a ENTRADA e como fica o pagamento (explique em áudio; os valores e o bloco da conta vão também em texto, numa mensagem separada depois do áudio); (3) o CONVITE para o escritório (os horários e o endereço vão também em texto depois). Fora desses 3 momentos, responda em texto como sempre. No áudio, fale o nome por extenso em vez da sigla ("Fundo de Garantia", não "FGTS").`;
   }
   if (ctx.dono) {
     din += `\nATENÇÃO: quem está escrevendo é o próprio Djhonata (dono), pelo WhatsApp pessoal dele. Ele NÃO é cliente: não se apresente, não mande agenda, material nem endereço para ele.
@@ -1244,15 +1244,15 @@ function guardarChat(ch) {
 }
 function salvarChats() { clearTimeout(salvarChatsTimer); salvarChatsTimer = setTimeout(() => gravarJson(CHATS_F, chats), 800); }
 function arqEsp(jid) { return path.join(ESPELHO, jid.replace(/[^0-9a-zA-Z@._-]/g, '_') + '.json'); }
-/* 07/12/2026 (Djhonata): teste de 2 semanas para ver se áudio ajuda a marcar visita. Só leads novos (1ª mensagem entre 07/12 09h e 21/12 09h).
-   Grupo A (último dígito do número do chat par): áudio em 3 momentos (primeira resposta, a conta, o convite). Grupo B: texto, como sempre. */
+/* 07/12/2026 (Djhonata): teste de 2 semanas para ver se áudio ajuda a marcar visita (07/12 09h a 21/12 09h). Vale para todas as conversas,
+   inclusive quem já conversava, o follow-up e a oferta ativa (pedido dele: ele está fazendo follow-up e oferta ativa).
+   Grupo A (último dígito do número do chat par): áudio em 3 momentos (primeira resposta, a conta, o convite) e o follow-up aprovado vai em áudio. Grupo B: texto, como sempre. */
 const TESTE_AUDIO_INI = Date.parse('2026-12-07T12:00:00Z'), TESTE_AUDIO_FIM = Date.parse('2026-12-21T12:00:00Z');
 function testeAudioGrupo(ctx) {
   try {
     if (!ctx || !ctx.jid || ctx.dono || ctx.ensaio || ctx.canal === 'messenger' || Date.now() > TESTE_AUDIO_FIM + 30 * 864e5) return '';
     const dig = String(ctx.jid).split('@')[0].replace(/\D/g, ''); if (!dig) return '';
-    const l = lerEsp(ctx.jid); const t0 = l.length ? (Number(l[0].ts) || Date.now()) : Date.now();
-    if (t0 < TESTE_AUDIO_INI || t0 > TESTE_AUDIO_FIM) return '';
+    if (Date.now() < TESTE_AUDIO_INI || Date.now() > TESTE_AUDIO_FIM) return '';
     const g = Number(dig.slice(-1)) % 2 === 0 ? 'A' : 'B';
     estado.testeAudio = estado.testeAudio || {};
     if (!estado.testeAudio[ctx.jid]) { estado.testeAudio[ctx.jid] = { g, em: Date.now(), nome: String(ctx.nome || ''), tel: String(ctx.telefone || '') }; salvarEstado(); log('teste-audio: grupo', g, ctx.nome || '', ctx.telefone || ctx.jid); }
@@ -3872,11 +3872,22 @@ async function fuEnviar(x) {   // devolve 'enviado', 'cancelado' ou 'erro'
   }
   // 27/11/2026 (Djhonata): o follow-up é oferta de imóvel: o vídeo (ou a foto) do imóvel vai antes do texto, se ele ainda não recebeu esse imóvel
   if (x.imovel) { try { const pa = acharPasta(String(x.imovel)); if (pa) x.pastaOferta = pa; if (pa && !(chats[jid] && jaRecebeuImovel(jid, pa))) { const mi = midiaDaOferta(pa), cam = mi.video || mi.foto1 || ''; if (cam) { const rv = await enviarArquivo(jid, cam, '', 'voce', { oferta: pa, followup: true }); if (rv === 'Enviado.') x.pastaEnviada = pa; await dorme(2500); } } } catch (e) { log('follow-up: vídeo do imóvel não foi', x.tel, e.message); } }
+  // 07/12/2026 (Djhonata): teste de áudio. Grupo A recebe o follow-up aprovado em áudio com a voz dele (mesmo conteúdo, dito como fala); se a voz falhar, vai o texto.
+  let foiAudio = false;
+  if (ELEVEN_KEY && testeAudioGrupo({ jid: acharJid(jid), nome: x.nome || '', telefone: num }) === 'A' && ((estado.prefAudio || {})[acharJid(jid)] || 0) >= 0) {
+    try {
+      let fala = await claudeTexto('Reescreva a mensagem de WhatsApp abaixo como a fala de um áudio curto do Djhonata, corretor da Euro Consultoria em Joinville. Mesmo conteúdo e mesma pergunta final, sem acrescentar nenhuma informação nova. Jeito de falar dele: "tu", "ó", "né", "tá?", frases curtas, comece chamando a pessoa pelo primeiro nome se a mensagem tiver o nome. Escreva como se fala: sem emojis, links ou siglas (diga "Fundo de Garantia", não "FGTS"), valores por extenso ("quarenta e quatro mil"). No máximo 80 palavras. Devolva só a fala.', texto, 600);
+      fala = String(fala || '').replace(/\[\[\s*\/?\s*tts\s*:?|\]\]/gi, '').trim();
+      if (fala) { const ra = await enviarAudio(jid, fala, 'voce', { followup: true }); if (ra === 'barrado') return fim('erro', 'envio barrado pelo freio de segurança'); foiAudio = ra === true; }
+    } catch (e) { log('teste-audio: follow-up em áudio falhou, vai texto', e.message); }
+  }
+  if (!foiAudio) {
   try { await sock.sendPresenceUpdate('composing', jid); } catch (e) { }
   await dorme(Math.min(9000, 1200 + texto.length * acaso(25, 45)));
   const r = await sock.sendMessage(jid, { text: texto });
   const id = lembrarEnvio(r); ultimoEnvio = Date.now();
   registrarEspelho(jid, { id, autor: 'voce', tipo: 'text', texto, ts: Date.now(), followup: true });
+  } else { ultimoEnvio = Date.now(); log('teste-audio: follow-up em áudio', x.tel, x.nome || ''); }
   anotar(acharJid(jid), 'assistant', '(Djhonata escreveu) ' + ((x.pastaEnviada || x.pastaOferta) ? `[${x.pastaEnviada ? 'mandou o vídeo do' : 'esta mensagem oferece o'} imóvel "${x.pastaEnviada || x.pastaOferta}"; se o cliente responder "esse", "quero saber mais" ou pedir valor, é DESTE imóvel: use ler_ficha/simular_fluxo com ele, sem perguntar qual] ` : '') + texto);   // 27/11/2026 (Djhonata, caso Raiely): a assistente tem que saber qual imóvel foi no follow-up
   if (x.pastaEnviada) x.notaImovel = 1;
   if (x.nome && x.tel8) { estado.crmNomes = estado.crmNomes || {}; if (!estado.crmNomes[x.tel8]) { estado.crmNomes[x.tel8] = String(x.nome).slice(0, 60); salvarEstado(); } }
