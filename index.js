@@ -2495,7 +2495,9 @@ function textoDoContato(x) {
 function marcarOrigem(jid, x, texto, ts) {
   const c = chats[jid] || (chats[jid] = {}); let mudou = false;
   if (!c.primeira || ts < c.primeira) { c.primeira = ts; mudou = true; }
-  const ad = dadosAnuncio(x);
+  // 07/12/2026 (Djhonata): cliente que veio do post do Facebook Marketplace manda o link do classificado ("Este item ainda está disponível? - https://www.facebook.com/marketplace/item/<id>/"). O id liga ao imóvel pelo mapa de anúncios (código "mkt-<id>").
+  const mkId = (String(texto || '').match(/facebook\.com\/marketplace\/item\/(\d{6,25})/i) || [])[1];
+  const ad = dadosAnuncio(x) || (mkId ? { titulo: 'Anúncio do Facebook Marketplace (o preço do anúncio é a entrada do imóvel)', link: 'https://www.facebook.com/marketplace/item/' + mkId + '/', anuncioId: 'mkt-' + mkId, app: 'marketplace' } : null);
   if (c.anuncio && ad && ad.anuncioId && ts > (c.anuncio.em || 0) + 60e3) {   // cliente que já estava aqui clicou em outro anúncio: a origem (c.anuncio) fica, o mais recente vai à parte
     const ult = c.anuncioAtual || c.anuncio;
     if (ad.anuncioId !== ult.anuncioId || ts > (ult.em || 0) + 6 * 3600e3) { c.anuncioAtual = Object.assign({ em: ts }, ad); mudou = true; log('novo clique em anúncio', c.telefone || jid, ad.titulo || ''); }
@@ -5444,6 +5446,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           const validas = new Set(pastasImoveis()); let n = 0; const recusados = [];
           for (const [id, v] of Object.entries(m)) {
             if (!/^[\w-]{1,40}$/.test(id) || !v || typeof v !== 'object') { recusados.push(id); continue; }
+            if (!v.pasta && v.ref && /^\d{2,6}$/.test(String(v.ref))) { const pr = [...validas].find(nm => nm.includes('(ref ' + v.ref + ')')); if (pr) v.pasta = pr; else { recusados.push(id); continue; } }   // 07/12/2026: aceita o ref do imóvel no lugar do nome da pasta (posts do Marketplace)
             if (v.pasta && !validas.has(String(v.pasta))) { recusados.push(id); continue; }   // imóvel que não existe no catálogo: não grava
             if (!v.pasta && !v.generico) { if (adsMapa[id]) { delete adsMapa[id]; n++; } continue; }
             adsMapa[id] = { nome: String(v.nome || '').slice(0, 120), pasta: v.pasta ? String(v.pasta) : '', generico: !v.pasta && !!v.generico, em: Date.now() }; n++;
