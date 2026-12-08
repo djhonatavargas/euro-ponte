@@ -4630,6 +4630,40 @@ function ultCli(jid) {   // última mensagem do cliente (calcula do espelho para
   if (c.ultCliente === undefined) { const l = lerEsp(jid); let t = 0; for (const m of l) if (m.autor === 'cliente' && !m.auto && m.ts > t) t = m.ts; c.ultCliente = t; salvarChats(); }
   return c.ultCliente || 0;
 }
+// 08/12/2026 (Djhonata): ao clicar em "Organizar conversas", marca como lidas as conversas no WhatsApp dele, menos as que ele precisa
+// ver no celular: a assistente pediu ajuda (aviso em aberto), card em Visita marcada, Negociação ou Remarcar visita, cliente mandou
+// foto, vídeo ou arquivo, ou cliente reclamou/ficou bravo (nas mensagens dele desde a nossa última).
+const RE_RECLAMA = /reclam|absurd|palha[cç]ada|falta de respeito|desrespeit|ningu[eé]m (me )?respond|ningu[eé]m (me )?atend|procon|denunci|enganad|engana[cç][aã]o|mentir|rid[ií]cul|p[eé]ssim|irritad|chatead|que demora|demora demais|sacanagem|vergonha|descaso|cansei|n[aã]o quero mais (receber|mensage)|para de (me )?mandar|pare de (me )?mandar/i;
+function motivoNaoLer(jid) {
+  const c = chats[jid] || {}, t8 = tel8Chat(jid), st = t8 ? (estado.crmStatus || {})[t8] || '' : '';
+  if ((estado.avisos || []).some(a => !a.feito && (a.jid === jid || (t8 && String(a.telefone || '').replace(/\D/g, '').slice(-8) === t8)))) return 'assistente pediu ajuda';
+  if (['visita', 'negociacao', 'novo'].includes(st)) return 'card em ' + st;
+  const l = lerEsp(jid); let k = l.length - 1; while (k >= 0 && l[k].autor === 'cliente') k--;
+  const doCliente = l.slice(k + 1).filter(m => !m.auto);
+  if (doCliente.some(m => ['image', 'video', 'document'].includes(m.tipo))) return 'cliente mandou foto ou arquivo';
+  if (doCliente.some(m => RE_RECLAMA.test(String(m.texto || '')))) return 'cliente reclamou';
+  return '';
+}
+async function marcarLidasOrganizar() {
+  if (!sock || !conectado) return { erro: 'WhatsApp desconectado' };
+  const agora = Date.now(), ficam = {}; let lidas = 0, falhas = 0;
+  for (const jid of Object.keys(chats)) {
+    const c = chats[jid]; if (!c || c.arquivado || !jidValido(jid)) continue;
+    const pend = (c.naoLidas || 0) > 0 || ((c.ultCliente || 0) > (c.lidoEm || 0) && agora - (c.ultCliente || 0) < 30 * 864e5);
+    if (!pend) continue;
+    const mot = motivoNaoLer(jid); if (mot) { ficam[mot] = (ficam[mot] || 0) + 1; continue; }
+    let k = c.ultKey, ts = c.ultKeyTs;
+    if (!k) { const l = lerEsp(jid); const u = l[l.length - 1]; if (u && u.id) { k = { id: u.id, fromMe: u.autor !== 'cliente' }; ts = u.ts; } }
+    if (!k) continue;
+    try { await sock.chatModify({ markRead: true, lastMessages: [{ key: { remoteJid: jid, id: k.id, fromMe: !!k.fromMe }, messageTimestamp: Math.floor((ts || c.ult || agora) / 1000) }] }, jid); c.naoLidas = 0; c.lidoEm = agora; lidas++; }
+    catch (e) { falhas++; }
+    await dorme(300);
+  }
+  salvarChats();
+  const r = { em: agora, lidas, falhas, ficam }; estado.organizarLidas = r; salvarEstado();
+  log('organizar: marcadas como lidas', lidas, falhas ? 'falhas ' + falhas : '', '| ficaram sem ler', JSON.stringify(ficam));
+  return r;
+}
 async function classificarTudo(compradores, refazer, crm = {}) {
   if (classif.rodando) return;
   estado.classes = {};
@@ -4683,6 +4717,7 @@ async function classificarTudo(compradores, refazer, crm = {}) {
     }
     for (const jid of paraIA) if (!estado.classes[jid]) marca(jid, 'cliente', 'conversa recente');
   } finally { classif.rodando = false; salvarEstado(); log('organização terminou', lista.length, 'conversas;', paraIA.length, 'pela IA'); }
+  try { classif.lidas = await marcarLidasOrganizar(); } catch (e) { log('organizar: marcar lidas', e.message); }
 }
 // ---------- etiquetas por categoria ----------
 // Uma etiqueta por conversa: Cliente, Visita marcada, Negociando, Já comprou, Corretor, Construtor, Pessoal.
