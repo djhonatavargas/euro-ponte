@@ -2394,6 +2394,10 @@ async function aoReceber(m, tipoUpsert) {
   if (x.videoMessage) entrada = (entrada ? entrada + '\n' : '') + '[o cliente mandou um vídeo]';
   if (x.documentMessage) entrada = (entrada ? entrada + '\n' : '') + `[o cliente mandou um arquivo: ${x.documentMessage.fileName || ''}]`;
   if (x.contactMessage || x.contactsArrayMessage) entrada = (entrada ? entrada + '\n' : '') + textoDoContato(x);
+  try {   // 08/12/2026 (Djhonata, caso Iara): link do Marketplace ou de outro site chega com a prévia (título e descrição do anúncio). A assistente lê a prévia para saber o imóvel.
+    const et = x.extendedTextMessage || {}, prev = [et.title, et.description].filter(Boolean).join(' — ').replace(/\s+/g, ' ').trim().slice(0, 400);
+    if (prev && quemFala === 'do cliente') entrada = (entrada ? entrada + '\n' : '') + `[prévia do link que o cliente mandou: "${prev}". Use a prévia para saber de qual imóvel ele fala (ler_ficha pela rua, residencial ou bairro dela) e responda sobre esse imóvel; nunca diga que não conseguiu abrir o link nem pergunte qual imóvel é]`;
+  } catch (e) { }
   if (x.locationMessage) entrada = (entrada ? entrada + '\n' : '') + '[o cliente mandou uma localização]';
   if (x.stickerMessage) entrada = (entrada ? entrada + '\n' : '') + '[figurinha]';
   if (!entrada) return;
@@ -2515,7 +2519,8 @@ function marcarOrigem(jid, x, texto, ts) {
   if (!c.primeira || ts < c.primeira) { c.primeira = ts; mudou = true; }
   // 07/12/2026 (Djhonata): cliente que veio do post do Facebook Marketplace manda o link do classificado ("Este item ainda está disponível? - https://www.facebook.com/marketplace/item/<id>/"). O id liga ao imóvel pelo mapa de anúncios (código "mkt-<id>").
   const mkId = (String(texto || '').match(/facebook\.com\/marketplace\/item\/(\d{6,25})/i) || [])[1];
-  const ad = dadosAnuncio(x) || (mkId ? { titulo: 'Anúncio do Facebook Marketplace (o preço do anúncio é a entrada do imóvel)', link: 'https://www.facebook.com/marketplace/item/' + mkId + '/', anuncioId: 'mkt-' + mkId, app: 'marketplace' } : null);
+  const etP = x.extendedTextMessage || {}, prevP = [etP.title, etP.description].filter(Boolean).join(' — ').replace(/\s+/g, ' ').trim().slice(0, 300);   // 08/12/2026: prévia do anúncio do Marketplace (diz a rua e o bairro)
+  const ad = dadosAnuncio(x) || (mkId ? { titulo: 'Anúncio do Facebook Marketplace (o preço do anúncio é a entrada do imóvel)' + (prevP ? ': ' + prevP : ''), link: 'https://www.facebook.com/marketplace/item/' + mkId + '/', anuncioId: 'mkt-' + mkId, app: 'marketplace' } : null);
   if (c.anuncio && ad && ad.anuncioId && ts > (c.anuncio.em || 0) + 60e3) {   // cliente que já estava aqui clicou em outro anúncio: a origem (c.anuncio) fica, o mais recente vai à parte
     const ult = c.anuncioAtual || c.anuncio;
     if (ad.anuncioId !== ult.anuncioId || ts > (ult.em || 0) + 6 * 3600e3) { c.anuncioAtual = Object.assign({ em: ts }, ad); mudou = true; log('novo clique em anúncio', c.telefone || jid, ad.titulo || ''); }
