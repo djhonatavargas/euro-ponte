@@ -327,7 +327,7 @@ function sistema(ctx) {
     if (pref < 0) din += `\nEste cliente pediu para não receber áudio: responda só em texto.`;
     else if (pref > 0) din += `\nEste cliente pediu para conversar por ÁUDIO: responda em áudio ([[tts:...]]) sempre que for explicar algo; texto só para link, endereço, valores para conferir ou confirmação curta.`;
     else if (ctx.audioAgora) din += `\nO cliente mandou ÁUDIO agora: responda em ÁUDIO ([[tts:...]]). No áudio, fale o nome por extenso em vez da sigla ("Fundo de Garantia", não "FGTS"; "imposto de transmissão", não "ITBI"). Decisão do Djhonata em 12/11/2026, que vale acima da parte "pergunta rápida vai em texto" da regra ÁUDIO OU TEXTO: explicação vai em áudio e pergunta também ("qual bairro vocês preferem?", "quanto você consegue dar de sinal?"). Em texto fica só a confirmação curta, de uma linha ("Combinado!", "Fechado ✅"), e o que é para conferir ou tocar: link, endereço, valores, o bloco da simulação e a legenda do imóvel, sempre em mensagem de texto separada, depois do áudio.`;
-    else if (grpAudio === 'A') din += `\nTESTE DE ÁUDIO (decisão do Djhonata em 07/12/2026, vale acima da regra ÁUDIO OU TEXTO só nestes 3 momentos): mande em ÁUDIO ([[tts:...]]), curto (até uns 30 segundos), (1) a sua PRIMEIRA resposta desta conversa (lead novo), se apresentando e respondendo o que ele perguntou, ou a primeira resposta quando ele volta a falar depois de um follow-up ou oferta; (2) quando passar a ENTRADA e como fica o pagamento (explique em áudio; os valores e o bloco da conta vão também em texto, numa mensagem separada depois do áudio); (3) o CONVITE para o escritório (os horários e o endereço vão também em texto depois). Fora desses 3 momentos, responda em texto como sempre. No áudio, fale o nome por extenso em vez da sigla ("Fundo de Garantia", não "FGTS").`;
+    else if (grpAudio === 'A') din += `\nTESTE DE ÁUDIO (decisão do Djhonata em 07/12/2026, vale acima da regra ÁUDIO OU TEXTO só nestes 3 momentos): mande em ÁUDIO ([[tts:...]]), curto (até uns 30 segundos), (1) a sua PRIMEIRA resposta desta conversa (lead novo), se apresentando e respondendo o que ele perguntou, ou a primeira resposta quando ele volta a falar depois de um follow-up ou oferta; (2) quando passar a ENTRADA e como fica o pagamento (explique em áudio; os valores e o bloco da conta vão também em texto, numa mensagem separada depois do áudio); (3) o CONVITE para o escritório (os horários e o endereço vão também em texto depois). Fora desses 3 momentos, use áudio de vez em quando onde soar natural (uma retomada, uma explicação), mas nunca dois áudios seguidos sem o cliente responder e nunca áudio só para ok ou confirmação curta (Djhonata, 08/12/2026: mais áudio, do jeito natural). No áudio, fale o nome por extenso em vez da sigla ("Fundo de Garantia", não "FGTS").`;
   }
   if (ctx.dono) {
     din += `\nATENÇÃO: quem está escrevendo é o próprio Djhonata (dono), pelo WhatsApp pessoal dele. Ele NÃO é cliente: não se apresente, não mande agenda, material nem endereço para ele.
@@ -1253,13 +1253,29 @@ function testeAudioGrupo(ctx) {
     if (!ctx || !ctx.jid || ctx.dono || ctx.ensaio || ctx.canal === 'messenger' || Date.now() > TESTE_AUDIO_FIM + 30 * 864e5) return '';
     const dig = String(ctx.jid).split('@')[0].replace(/\D/g, ''); if (!dig) return '';
     if (Date.now() < TESTE_AUDIO_INI || Date.now() > TESTE_AUDIO_FIM) return '';
-    const g = Number(dig.slice(-1)) % 2 === 0 ? 'A' : 'B';
+    const g = 'A';   // 08/12/2026 (Djhonata): "quero que os clientes recebam mais áudio, desde agora": todos no grupo do áudio; a comparação é com o período de antes do teste
     estado.testeAudio = estado.testeAudio || {};
     if (!estado.testeAudio[ctx.jid]) { estado.testeAudio[ctx.jid] = { g, em: Date.now(), nome: String(ctx.nome || ''), tel: String(ctx.telefone || '') }; salvarEstado(); log('teste-audio: grupo', g, ctx.nome || '', ctx.telefone || ctx.jid); }
     return g;
   } catch (e) { return ''; }
 }
 function lerEsp(jid) { return lerJson(arqEsp(jid), []); }
+// 08/12/2026 (Djhonata): "quero que os clientes recebam mais áudio... do jeito natural, não muito". Se a IA respondeu só em texto e nenhuma das
+// últimas 3 mensagens nossas foi áudio, o primeiro parágrafo de conversa (sem link, valor, data ou bloco do imóvel) vira áudio; o resto segue em texto.
+function audioNatural(f, ctx, t) {
+  try {
+    if (!ELEVEN_KEY || !f || f.dono || !ctx || ctx.dono || ctx.ensaio || ctx.canal === 'messenger') return t;
+    t = String(t || ''); if (/\[\[\s*tts\s*:/i.test(t)) return t;
+    if (testeAudioGrupo(ctx) !== 'A' || ((estado.prefAudio || {})[f.jid] || 0) < 0) return t;
+    if (lerEsp(f.jid).filter(m => m.autor === 'ia' || m.autor === 'voce').slice(-3).some(m => m.tipo === 'audio')) return t;
+    const par = t.split(/\n\s*---\s*\n|\n\s*\n/).map(s => s.trim()).find(s => s.length >= 40 && s.length <= 420 && !/https?:\/\/|www\.|R\$|\d{1,2}\/\d{1,2}|[✨📍📐💰📅🏦📋🏠🏡🛏🚗🔑]|^\s*[-•*➡]/mu.test(s));
+    if (!par || t.indexOf(par) < 0) return t;
+    const fala = par.replace(/[✅🙏🏼🙏]/gu, '').replace(/\bFGTS\b/g, 'Fundo de Garantia').replace(/\bITBI\b/g, 'imposto de transmissão').replace(/\*/g, '').replace(/\s+/g, ' ').trim();
+    if (fala.length < 30) return t;
+    log('áudio natural: parte da resposta foi em áudio', f.telefone || f.jid);
+    return t.replace(par, '[[tts:' + fala + ']]');
+  } catch (e) { return t; }
+}
 // ---- Sinais da conversa para a pontuação "Quentes" do CRM: só o que aconteceu de fato na conversa (sem IA) ----
 const RE_S_IMOVEL = /^\s*✨|💰\s*R\$/;
 const RE_S_FLUXO = /financiamento pela caixa|entrada parcelada|complemento da entrada/i;
@@ -3070,7 +3086,9 @@ async function responder(f) {
         // começou a digitar enquanto ela pensava: segura a resposta (uma vez) e responde quando ele terminar
         if (!f.dono && !f.rotina && !saida.length && !f.esperouDig && Date.now() - (digitandoCli.get(f.jid) || 0) < 15000) { f.esperouDig = true; f.adiado = true; const f2 = filas.get(f.jid); if (!f2) { f.timer = setTimeout(() => processar(f.jid).catch(e => log('erro processar', e.message)), 8000); filas.set(f.jid, f); } log('resposta segurada: o cliente está digitando', f.telefone || f.jid); return; }
         if (!f.dono && !f.rotina && !saida.length && ((lerEsp(f.jid).filter(m => m.autor === 'cliente').pop() || {}).ts || 0) > iniResp) { log('resposta adiada: o cliente escreveu enquanto ela pensava', f.telefone || f.jid); return; }
-        saida.push(...await enviarSaida(f.jid, await revisarSaida(f, tirarMarcacao(t)), 'ia', f.extra));   // 26/11/2026: tira pedaço de código que a IA às vezes deixa no texto
+        let tSai = await revisarSaida(f, tirarMarcacao(t));   // 26/11/2026: tira pedaço de código que a IA às vezes deixa no texto
+        if (!saida.length) tSai = audioNatural(f, ctx, tSai);   // 08/12/2026: mais áudio, do jeito natural
+        saida.push(...await enviarSaida(f.jid, tSai, 'ia', f.extra));
       } else if (bloco.type === 'tool_use') {
         usouFerramenta = true;
         const r = await executar(bloco.name, bloco.input || {}, ctx);
