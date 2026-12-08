@@ -555,6 +555,7 @@ function ofertaTabelaTexto() {
   ofertaCache = { em: Date.now(), chave, texto };
   return texto;
 }
+const POS_MAX_CHAVES = 20000;   // 08/12/2026 (Djhonata): "pós-chaves... até umas 20 mil" e depende da proposta e da reunião com a construtora
 function simularFluxo(e) {
   const pasta = acharPasta(String(e.imovel || ''));
   if (!pasta) return { erro: 'Imóvel não encontrado no catálogo: confira a ref no CATALOGO.md e tente de novo.' };
@@ -583,7 +584,7 @@ function simularFluxo(e) {
   const entregaCli = informado(e.reforco) ? Math.max(0, Number(e.reforco)) : (nPos ? 0 : null);
   // Pós-chaves: cada parcela é a parcela que o cliente pode pagar (ele ainda vai ter a parcela da Caixa); usa só as parcelas inteiras que precisar.
   const posChaves = (valor) => {
-    const k = Math.min(nPos, Math.floor((valor + 0.005) / parcela)); if (k < 1) return valor;
+    const k = Math.min(nPos, Math.floor((Math.min(valor, POS_MAX_CHAVES) + 0.005) / parcela)); if (k < 1) return valor;   // 08/12/2026: pós-chaves até uns R$ 20 mil
     const tot = cent(parcela * k);
     posLinha = `✅ Pós-chaves: ${k}x de ${brl(parcela)} por mês depois da entrega = ${brl(tot)}`; posTxt = `, pós-chaves ${k}x de ${brl(parcela)}`;
     return cent(valor - tot);
@@ -600,8 +601,9 @@ function simularFluxo(e) {
     // 04/12/2026 (Djhonata, caso Rodrigo Lobo): imóvel pronto ou entregando em até 3 meses, o que faltar da entrada vai direto para o pós-chaves (até 24x), sem esperar o cliente pedir
     const semPos = /n[ãa]o\s+(?:faz|aceita|trabalha com|tem)\s+p[óo]s[- ]?chaves|sem\s+p[óo]s[- ]?chaves/i.test(JSON.stringify(f || {}));
     if (resto >= 1 && !semPos) {
-      const lim = nPos || 24, kk = Math.ceil((resto - 0.005) / parcela);
-      const k = Math.max(1, Math.min(lim, kk)), pk = kk <= lim ? acima(resto / k) : parcela, tot = Math.min(resto, cent(pk * k));
+      const basePos = Math.min(resto, POS_MAX_CHAVES);   // 08/12/2026 (Djhonata): pós-chaves no pronto é exceção, até uns R$ 20 mil; o resto fica no complemento
+      const lim = nPos || 24, kk = Math.ceil((basePos - 0.005) / parcela);
+      const k = Math.max(1, Math.min(lim, kk)), pk = kk <= lim ? acima(basePos / k) : parcela, tot = Math.min(basePos, cent(pk * k));
       posLinha = `✅ Pós-chaves: ${k}x de ${brl(pk)} por mês depois da entrega = ${brl(tot)}`; posTxt = `, pós-chaves ${k}x de ${brl(pk)}`;
       resto = Math.max(0, cent(resto - tot));
     } else if (resto > 0 && nPos) resto = posChaves(resto);
