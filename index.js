@@ -639,7 +639,7 @@ function simularFluxo(e) {
   L.push(`🏦 Financiamento pela Caixa: ${brl(financ)}${obra ? ' (começa quando o imóvel ficar pronto)' : ''}`);
   // 25/11/2026 (Djhonata, caso Janaína): a parcela do financiamento NÃO vai no bloco; só é dita se o cliente perguntar (estimativa em parcFin)
   if (alt) L.push('', alt);
-  if (posTxt) L.push('', 'O pós-chaves depende de a construtora aceitar e é formalizado na proposta.');
+  if (posTxt) L.push('', 'Esse fluxo eu montei contigo pra ficar dentro das tuas condições. O pós-chaves precisa da aceitação da construtora: a gente formaliza numa proposta aqui no escritório e leva pra ela numa reunião presencial. Se não aceitarem tudo, eles fazem uma contraproposta dizendo até quanto aceitam, e eu te repasso.');   // 08/12/2026 (Djhonata): aviso fixo quando tem pós-chaves; sem pós-chaves o fluxo é praticamente sempre aceito
   L.push('', 'Simulação inicial, sujeita à aprovação do banco.');
   return {
     texto: L.join('\n'),
