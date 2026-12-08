@@ -2094,6 +2094,24 @@ function tiraEco(f, t) {
     return y;
   } catch (e) { return t; }
 }
+// 08/12/2026 (Djhonata: gerente do atendimento): travas que o gerente liga pelo painel, sem mexer no código. Cada trava = {id, re, acao: 'tirar'|'trocar'|'avisar', por, substituto, cliente (regex na última fala do cliente, opcional), on}.
+const TRAVAS_ARQ = path.join(DADOS, 'travas-gerente.json');
+let travasGerente = lerJson(TRAVAS_ARQ, { lista: [] });
+function aplicarTravas(f, t) {
+  for (const tv of (travasGerente.lista || [])) {
+    try {
+      if (!tv || tv.on === false || !tv.re) continue;
+      if (!new RegExp(tv.re, 'i').test(t)) continue;
+      if (tv.cliente) { const uc = String(((lerEsp(f.jid).filter(m => m.autor === 'cliente').pop()) || {}).texto || ''); if (!new RegExp(tv.cliente, 'i').test(uc)) continue; }
+      if (tv.acao === 'trocar') t = String(t).replace(new RegExp(tv.re, 'gi'), String(tv.por || ''));
+      else if (tv.acao === 'tirar') { const sem = String(t).replace(new RegExp('[^.!?\\n]*(?:' + tv.re + ')[^.!?\\n]*[.!?]*[ \\t]*', 'gi'), '').trim(); t = sem.length >= 8 ? sem : String(tv.substituto || 'Me dá um minuto que eu confiro aqui e já te falo ✅'); }
+      if (tv.avisar || tv.acao === 'avisar') { estado.avisos = [...(estado.avisos || []), { id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), ts: Date.now(), jid: f.jid, nome: f.nome || '', telefone: f.telefone || '', texto: ('Trava do gerente "' + (tv.id || tv.re) + '": ' + String(tv.motivo || '')).slice(0, 600), tipo: 'duvida', auto: true }].slice(-80); salvarEstado(); }
+      tv.vezes = (tv.vezes || 0) + 1; tv.ultima = Date.now(); log('trava do gerente', tv.id || tv.re, f.telefone || f.jid);
+    } catch (e) { log('trava do gerente inválida', tv && tv.id, e.message); }
+  }
+  try { gravarJson(TRAVAS_ARQ, travasGerente); } catch (e) { }
+  return t;
+}
 async function revisarSaida(f, t) {
   try {
     if (!t || f.dono) return t;
@@ -2131,6 +2149,7 @@ async function revisarSaida(f, t) {
     // 27/11/2026 (caso Bruno: em 25/11 ela ofereceu "terça, dia 17"): dia que já passou não sai; a frase sai e fica a pergunta do dia
     try { for (let k = 0; k < 3; k++) { const mm = /já passou \(([^)]+)\)/.exec(problemaNoRascunho(t) || ''); if (!mm) break; const esc = mm[1].replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&'); const sem = String(t).replace(new RegExp('[^.!?\\n]*' + esc + '[^.!?\\n]*[.!?]*[ \\t]*', 'g'), ''); if (sem === t || sem.trim().length < 8) break; t = sem.trimEnd(); if (!/\?/.test(t)) t += ' Qual dia da semana fica melhor pra ti?'; log('revisor: dia que já passou tirado', f.telefone || f.jid, mm[1]); } } catch (e) { }
     t = tiraCorrecao(t);
+    try { if (!f.rotina) t = aplicarTravas(f, t); } catch (e) { }
     // 08/12/2026 (Djhonata, caso Jovania): "Essa é a planta" sem arquivo nenhum saindo. Se ela diz que está mandando agora e nenhum arquivo saiu nos últimos 3 min, a frase sai.
     try { const RE_MANDA = /[^.!?\n]*\b(?:(?:essa|esta|aqui) (?:é|e|está|esta) (?:a|o) (?:planta|projeto|foto|v[ií]deo)|segue (?:a|o|as|os) (?:planta|projeto|fotos?|v[ií]deos?))\b[^.!?\n]*[.!?]*[ \t]*/gi;
       if (!f.rotina && RE_MANDA.test(t) && !lerEsp(f.jid).some(m => m.arquivo && m.tipo !== 'audio' && Date.now() - (m.ts || 0) < 3 * 60e3)) { const sem = String(t).replace(RE_MANDA, '').trim(); t = sem.length >= 8 ? sem : 'Me dá um minuto que eu confiro aqui e já te mando ✅'; log('revisor: disse que mandou arquivo sem mandar', f.telefone || f.jid);
@@ -5435,6 +5454,16 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
             out.total = sel.length; out.itens = sel.slice(pular, pular + lim).map(x => fuPublico(x, prev));
           }
           return json(res, out);
+        }
+        else if (ac === 'travas') return json(res, { ok: true, lista: travasGerente.lista || [] });
+        else if (ac === 'travas_salvar') {   // 08/12/2026: o gerente do atendimento liga/ajusta travas sem mexer no código. texto = JSON {lista: [...]} (substitui a lista inteira)
+          let p = {}; try { p = JSON.parse(b.texto || '{}'); } catch (e) { return json(res, { erro: 'texto não é JSON' }, 400); }
+          const lista = Array.isArray(p.lista) ? p.lista.slice(0, 80) : null; if (!lista) return json(res, { erro: 'mande {lista: [...]}' }, 400);
+          const ruins = []; for (const tv of lista) { try { new RegExp(tv.re, 'i'); if (tv.cliente) new RegExp(tv.cliente, 'i'); if (!['tirar', 'trocar', 'avisar'].includes(tv.acao)) throw new Error('acao'); } catch (e) { ruins.push(tv && tv.id); } }
+          if (ruins.length) return json(res, { erro: 'travas inválidas', ruins }, 400);
+          try { gravarJson(path.join(DADOS, 'travas-gerente-backup-' + Date.now() + '.json'), travasGerente); } catch (e) { }
+          travasGerente = { lista, em: Date.now() }; gravarJson(TRAVAS_ARQ, travasGerente); log('travas do gerente salvas', lista.length);
+          return json(res, { ok: true, total: lista.length });
         }
         else if (ac === 'followup_varrer') { const n = fuVarrer(); return json(res, Object.assign({ ok: true, mudou: n }, fuResumo())); }
         else if (ac === 'followup_salvar') {   // {tel8 | tels:[...], acao: aprovar|cancelar|desaprovar, mensagem}
