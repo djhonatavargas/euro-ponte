@@ -5023,7 +5023,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
         } else if (ac === 'foto_receber') {   // 26/11/2026 (Djhonata): foto que faltava (ex.: fachada) vai para a pasta do imóvel e entra em primeiro na lista de fotos. texto = JSON { ref, nome, b64 }
           let pf = null; try { pf = JSON.parse(String(b.texto || '')); } catch (e) { }
           if (!pf || typeof pf !== 'object' || !pf.b64) return json(res, { erro: 'mande texto = JSON { ref, nome, b64 }' }, 400);
-          const pastaF = /^\d{2,5}$/.test(String(pf.ref || '')) && acharPasta(String(pf.ref));
+          const pastaF = pf.pasta === 'escritorio' ? 'escritorio' : (/^\d{2,5}$/.test(String(pf.ref || '')) && acharPasta(String(pf.ref)));   // 08/12/2026: pasta escritorio (ex.: lista de documentos para análise de crédito)
           if (!pastaF) return json(res, { erro: 'imóvel não encontrado' }, 404);
           const bufF = Buffer.from(String(pf.b64), 'base64');
           if (bufF.length < 500 || bufF.length > 15e6) return json(res, { erro: 'tamanho inválido' }, 400);
