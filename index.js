@@ -1033,9 +1033,10 @@ async function executar(nome, entrada, ctx) {
       }
       // nunca reenvia o mesmo arquivo na conversa (a não ser que o cliente peça de novo)
       const refArq = /^https?:\/\//i.test(caminho) ? caminho : 'c/' + caminho.replace(/^[\\/]+/, '').replace(/\\/g, '/');
-      if (lerEsp(ctx.jid).some(m => m.arquivo === refArq) && !/de novo|novamente|reenvi|outra vez/i.test(textoRecenteCliente(ctx.jid))) {
+      // 08/12/2026 (Djhonata, caso Jovania): cliente pediu ("manda pra mim") ou disse que não chegou ("não veio") = manda de novo
+      if (lerEsp(ctx.jid).some(m => m.arquivo === refArq) && !/de novo|novamente|reenvi|outra vez|n[aã]o (?:veio|chegou|apareceu|abriu|recebi|t[aá] (?:aparecendo|abrindo))|\bmanda(?:r)?\b|me (?:envia|passa)|\benvia\b/i.test(textoRecenteCliente(ctx.jid))) {
         if (extra) delete ctx.ofertas[pasta];
-        return 'Não enviado: esse arquivo já foi enviado antes nesta conversa. Não reenvie; continue a conversa.';
+        return 'Não enviado: esse arquivo já foi enviado antes nesta conversa. Não reenvie e NUNCA diga que está mandando agora ("essa é a planta", "segue"): se o cliente perguntou dele, diga que é o mesmo que você mandou antes, mais acima na conversa, e continue.';
       }
       const r = await enviarArquivo(ctx.jid, caminho, legenda, 'ia', extra);
       ctx.notas.push(`[enviei ${caminho}${legenda ? ' com a legenda: ' + legenda.slice(0, 300) : ''}]`);
@@ -2130,6 +2131,10 @@ async function revisarSaida(f, t) {
     // 27/11/2026 (caso Bruno: em 25/11 ela ofereceu "terça, dia 17"): dia que já passou não sai; a frase sai e fica a pergunta do dia
     try { for (let k = 0; k < 3; k++) { const mm = /já passou \(([^)]+)\)/.exec(problemaNoRascunho(t) || ''); if (!mm) break; const esc = mm[1].replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&'); const sem = String(t).replace(new RegExp('[^.!?\\n]*' + esc + '[^.!?\\n]*[.!?]*[ \\t]*', 'g'), ''); if (sem === t || sem.trim().length < 8) break; t = sem.trimEnd(); if (!/\?/.test(t)) t += ' Qual dia da semana fica melhor pra ti?'; log('revisor: dia que já passou tirado', f.telefone || f.jid, mm[1]); } } catch (e) { }
     t = tiraCorrecao(t);
+    // 08/12/2026 (Djhonata, caso Jovania): "Essa é a planta" sem arquivo nenhum saindo. Se ela diz que está mandando agora e nenhum arquivo saiu nos últimos 3 min, a frase sai.
+    try { const RE_MANDA = /[^.!?\n]*\b(?:(?:essa|esta|aqui) (?:é|e|está|esta) (?:a|o) (?:planta|projeto|foto|v[ií]deo)|segue (?:a|o|as|os) (?:planta|projeto|fotos?|v[ií]deos?))\b[^.!?\n]*[.!?]*[ \t]*/gi;
+      if (!f.rotina && RE_MANDA.test(t) && !lerEsp(f.jid).some(m => m.arquivo && m.tipo !== 'audio' && Date.now() - (m.ts || 0) < 3 * 60e3)) { const sem = String(t).replace(RE_MANDA, '').trim(); t = sem.length >= 8 ? sem : 'Me dá um minuto que eu confiro aqui e já te mando ✅'; log('revisor: disse que mandou arquivo sem mandar', f.telefone || f.jid);
+        estado.avisos = [...(estado.avisos || []), { id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), ts: Date.now(), jid: f.jid, nome: f.nome || '', telefone: f.telefone || '', texto: 'A assistente ia dizer que mandou a planta/foto sem o arquivo sair. Confira e mande o arquivo para o cliente.', tipo: 'duvida', auto: true }].slice(-80); salvarEstado(); } } catch (e) { }
     if (/📋/.test(t)) return t;
     t = tiraEco(f, t);
     const ja = jaFalouCom(f.jid), conversando = !!(ja && Date.now() - (ja.ts || 0) < 6 * 3600e3);
