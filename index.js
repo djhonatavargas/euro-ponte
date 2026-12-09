@@ -5820,9 +5820,17 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           return json(res, { midias: l.map(m => { let tam = 0; try { tam = fs.statSync(path.join(MIDIA, path.basename(m.arquivo))).size; } catch (e) { } return { id: m.id, autor: m.autor, tipo: m.tipo, ts: m.ts, texto: m.texto || '', nomeArquivo: m.nomeArquivo || '', arquivo: path.basename(m.arquivo), tam }; }) });
         }
         else if (ac === 'midia') {   // 25/11/2026: um arquivo de mídia em base64 (até 8 MB), pelo nome que 'midias' devolveu
-          const f = path.join(MIDIA, path.basename(String(b.texto || '')));
-          if (!b.texto || !fs.existsSync(f)) return json(res, { erro: 'arquivo não encontrado' }, 404);
-          const st = fs.statSync(f); if (st.size > 8e6) return json(res, { erro: 'arquivo grande demais', tam: st.size }, 413);
+          // 09/12/2026: arquivo grande vem em partes. texto pode ser {"nome":"...","ini":0,"tam":1500000}
+          let pm = null; if (String(b.texto || '').trim().startsWith('{')) { try { pm = JSON.parse(b.texto); } catch (e) { pm = null; } }
+          const f = path.join(MIDIA, path.basename(String((pm && pm.nome) || b.texto || '')));
+          if (!b.texto || !fs.existsSync(f) || !fs.statSync(f).isFile()) return json(res, { erro: 'arquivo não encontrado' }, 404);
+          const st = fs.statSync(f);
+          if (pm) {
+            const ini = Math.max(0, Number(pm.ini) || 0), qt = Math.min(2e6, Math.max(1, Number(pm.tam) || 1.5e6)), fim = Math.min(st.size, ini + qt);
+            const buf = Buffer.alloc(Math.max(0, fim - ini)); const fd = fs.openSync(f, 'r'); try { fs.readSync(fd, buf, 0, buf.length, ini); } finally { fs.closeSync(fd); }
+            return json(res, { nome: path.basename(f), tam: st.size, ini, fim, b64: buf.toString('base64') });
+          }
+          if (st.size > 8e6) return json(res, { erro: 'arquivo grande demais', tam: st.size }, 413);
           return json(res, { nome: path.basename(f), tam: st.size, b64: fs.readFileSync(f).toString('base64') });
         }
         else if (ac === 'backup') {   // 25/11/2026 (Djhonata): cópia completa no servidor (regras, conversas, estado) + conferência de saúde. Não copia a pasta auth (credenciais do WhatsApp).
