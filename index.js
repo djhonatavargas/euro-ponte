@@ -5742,7 +5742,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
         else if (ac === 'simular') {   // 23/11/2026: o CRM pede a condição padrão de imóveis (pendências): texto = JSON [ref ou nome, ...]; devolve o bloco pronto de cada um
           let lst = []; try { lst = JSON.parse(String(b.texto || '[]')); } catch (e) { }
           if (!Array.isArray(lst)) lst = [lst];
-          const itens = lst.slice(0, 6).map(im => { try { const r = simularFluxo({ imovel: String(im) }); return r.erro ? { imovel: String(im), erro: r.erro } : { imovel: String(im), pasta: r.pasta, resumo: r.resumo, texto: r.texto }; } catch (e) { return { imovel: String(im), erro: e.message }; } });
+          const itens = lst.slice(0, 6).map(im0 => { const ob = im0 && typeof im0 === 'object', im = ob ? String(im0.imovel || '') : String(im0); try { const r = simularFluxo(ob ? Object.assign({}, im0, { imovel: im, completo: true }) : { imovel: im }); return r.erro ? { imovel: im, erro: r.erro } : { imovel: im, pasta: r.pasta, resumo: r.resumo, texto: r.texto }; } catch (e) { return { imovel: im, erro: e.message }; } });   // 09/12/2026: item pode ser objeto { imovel, sinal, parcela, balao, reforco, pos_chaves, fgts, carteira, renda } (fluxo sob medida pedido no Escritório do CRM)
           return json(res, { ok: true, itens });
         }
         else if (ac === 'rascunho') {   // texto = JSON { chave, oque, pergunta, mensagem } (pedir) ou { chave } (buscar o resultado)
