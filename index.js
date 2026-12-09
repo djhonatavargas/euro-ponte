@@ -1530,8 +1530,21 @@ function semVocativoErrado(t) {
   if (x !== t) x = x.replace(/^([a-zà-ú])/, (c) => c.toUpperCase());
   return x;
 }
+// 09/12/2026 (Djhonata: "preciso que venha em negrito o nome de cada um e entre parênteses o que ele é, para eu saber quem eu vou responder"):
+// toda mensagem de texto que vai para o WhatsApp pessoal dele abre com quem está falando.
+function rotuloEquipe(texto, autor) {
+  const t = String(texto || ''); let m;
+  if (/^\s*(?:🔔\s*)?\*[^*\n]{2,40}\([^)\n]{2,30}\)\*/.test(t)) return t;   // já veio com o nome
+  if ((m = /^\s*Gerente\s*\(([^)\n]{1,14})\)\s*:?[ \t]*\n?/i.exec(t))) return '*Heitor (gerente)* · ' + m[1].trim() + '\n' + t.slice(m[0].length);
+  if (/^\s*Bom dia!\s*Negocia/i.test(t)) return '*Davi (negociações)*\n' + t;
+  if (/^\s*Bom dia!\s*Hoje/i.test(t)) return '*Heitor (gerente)* · resumo da manhã\n' + t;
+  if (/^\s*Alerta do servidor/i.test(t)) return '*Claude (técnico)*\n' + t;
+  if (autor === 'voce') return (/follow-?up|fila de envios|resgate|oportunidade|pend[êe]ncia/i.test(t.slice(0, 240)) ? '*Rafa (follow-up)*' : '*Equipe Euro (automático)*') + '\n' + t;
+  return '*Bia (atendimento)*\n' + t;
+}
 async function enviarTexto(jid, texto, autor = 'ia', extra) {
   if (!sock || !conectado || !String(texto || '').trim()) return null;
+  try { if (ehDono(pnDe(jid) || jid) && !(estado.teste && estado.teste.ativo)) texto = rotuloEquipe(texto, autor); } catch (e) { }
   let citada = null; { const mc = RE_CITA.exec(String(texto)); if (mc) { try { citada = acharCitada(jid, mc[1]); } catch (e) { } } texto = String(texto).replace(new RegExp(RE_CITA.source, 'gi'), '').replace(/^\s+/, ''); }
   if (!String(texto || '').trim()) return null;
   if (autor === 'ia') texto = semVocativoErrado(semDiminutivo(semJoinha(texto)));
