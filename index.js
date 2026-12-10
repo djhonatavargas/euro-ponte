@@ -3706,8 +3706,11 @@ function fuUltima(x) {
     return { em, autor, texto };
   } catch (e) { return { em: 0, autor: '', texto: '' }; }
 }
+// 10/12/2026 (Djhonata): os prontos dos últimos 7 dias, que passaram pela varredura, vão para a fila sem esperar aprovação; os mais velhos ficam para a IA refazer
+function fuAutoAprovarProntos() { if (estado.fuAutoAprovar === false) return 0; let n = 0; for (const x of Object.values(fu)) { if (x.status !== 'pronto' || !x.mensagem) continue; if (Date.now() - (x.geradoEm || x.criadoEm || 0) > 7 * 864e5) continue; Object.assign(x, { status: 'aprovado', aprovadoEm: Date.now(), aprovadoPor: 'automático' }); n++; } if (n) { try { salvarFu(); } catch (e) { } } return n; }
 function fuVarrer() {   // pronto ou programado que ficou velho: o cliente escreveu, ou nós mandamos algo depois que o texto foi preparado
   let n = 0, limpos = 0;
+  setTimeout(fuAutoAprovarProntos, 0);
   for (const x of Object.values(fu)) {
     if (!['pronto', 'aprovado'].includes(x.status)) continue;
     { const m2 = semDiminutivo(x.mensagem || ''); if (m2 !== (x.mensagem || '')) { x.mensagem = m2; limpos++; } }   // 23/11/2026 (Djhonata): nada de diminutivo, nem nos textos já preparados
@@ -3877,6 +3880,8 @@ async function fuGerarUm(x) {
       { const pr = problemaNoRascunho(msg); if (pr) throw new Error(pr.replace(/^Não enviei: /, '').replace(/ Ajuste e envie de novo\.$/, '')); }
       if (temChat) { const nossas = lerEsp(jid).filter(m => m.autor !== 'cliente' && m.autor !== 'aviso' && String(m.texto || '').length > 40).slice(-4); const igual = nossas.find(m => fuParecido(msg, m.texto) >= 0.6); if (igual) throw new Error('ficou parecida demais com uma mensagem que já mandamos ("' + String(igual.texto).slice(0, 90) + '"): escreva com um ângulo novo'); }   // 26/11/2026 (caso Inês)   // 24/11/2026: data que já passou, colchetes ou terceira pessoa: refaz
       x.mensagem = semDiminutivo(msg).slice(0, 1200); x.status = 'pronto';
+      // 10/12/2026 (Djhonata: "tudo funcionando sem a minha presença"): follow-up pronto entra direto na fila de envio (50 por dia, travas de sempre)
+      if (estado.fuAutoAprovar !== false) Object.assign(x, { status: 'aprovado', aprovadoEm: Date.now(), aprovadoPor: 'automático' });
     } else {
       x.mensagem = ''; x.status = dec;
       if (semPerfil) { x.motivo = 'Sem perfil: ' + (x.motivo || ''); fuEvento(x, 'sem_perfil', 'Follow-up dos perdidos: ' + x.motivo); }
