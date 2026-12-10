@@ -345,6 +345,7 @@ Esta conversa pode ter mensagens antigas de quando ele testou a assistente fingi
     if (comb && comb.length) din += `\nCombinados com este cliente (orientações do Djhonata, siga):\n` + comb.map(c => '- ' + c.texto).join('\n');
     const jaFalou = jaFalouCom(ctx.jid);
     din += adsContexto(ctx.jid, !!jaFalou);
+    try { din += imovelContexto(ctx.jid); } catch (e) { }   // 10/12/2026 (Igor, programador): imóvel da conversa (vídeo do CRM, simulação, Messenger) fixo no contexto
     din += crmContexto(ctx, jaFalou);
     const pa = !ctx.rotina && !ctx.dono ? perguntaAberta(ctx.jid) : null;
     if (pa) din += `\nPERGUNTA EM ABERTO: há ${pa.min} min você mandou "${pa.frase}". Se a mensagem nova do cliente responde a ela, siga em frente. Se NÃO responde (ele só continuou o assunto, desabafou ou completou o que estava dizendo), NÃO faça outra pergunta e NÃO ofereça horários de novo: responda só o ponto novo, em 1 ou 2 linhas. A pergunta que já está lá continua valendo.`;
@@ -893,8 +894,11 @@ async function executar(nome, entrada, ctx) {
         + `\nOfereça só os que cabem no que o cliente pediu (valor, tipo, pronto ou em construção), começando pelo mais próximo, e diga o tempo de carro. Só chame de "perto" os de até ${GEO_PERTO_MIN} min.`;
     }
     if (nome === 'simular_fluxo') {
+      // 10/12/2026 (Igor, programador): ficha sem data de entrega (caso Ivanilde, ref 745): não inventar "na planta" nem "pronto"
+      if (!entrada.__semEnt) { const pz = acharPasta(String(entrada.imovel || '')); if (pz) { const fz = dadosDaFicha(pz); if (fz.preco && !fz.entrega && !fz.pronto) { const rr = await executar(nome, Object.assign({}, entrada, { __semEnt: 1 }), ctx); return 'ENTREGA NÃO INFORMADA NA FICHA deste imóvel: NÃO diga que é na planta, em construção nem que está pronto, e NÃO fale de parcelas até a entrega; use só a conta abaixo e, se perguntarem a entrega, diga que confirma a data. ' + rr; } } }
       const r = simularFluxo(entrada);
       if (r.erro) return r.erro;
+      try { if (!ctx.dono && ctx.jid && r.pasta) { estado.sim = estado.sim || {}; const mu = estado.sim[ctx.jid] || (estado.sim[ctx.jid] = { blocos: {} }); mu.ult = r.pasta; mu.ultEm = Date.now(); mu.em = Date.now(); } } catch (e) { }   // 10/12/2026 (Igor, programador): imóvel da conversa
       // 26/11/2026 (Djhonata, teste com clientes simulados): a conta só sai depois que o cliente viu o imóvel nesta conversa (uma trava por imóvel)
       try { if (!ctx.dono && r.pasta && !(ctx.ofertas && ctx.ofertas[r.pasta]) && !lerEsp(ctx.jid).some(m => m.oferta === r.pasta)) { ctx.travaSim = ctx.travaSim || {}; if (!ctx.travaSim[r.pasta]) { ctx.travaSim[r.pasta] = 1; return 'NÃO MANDE A CONTA AINDA (regra do Djhonata, 26/11/2026): o cliente ainda não viu este imóvel nesta conversa. Primeiro mande a oferta dele (ler_ficha e enviar_arquivo com o vídeo e a descrição) e, se ainda não sabe, pergunte numa pergunta só o bairro que ele quer ou por que quer mudar. A conta vem depois que ele mostrar interesse.'; } } } catch (e) { }
       // 27/11/2026 (Djhonata, teste com clientes simulados): parcela da Caixa acima de 30% da renda = não manda o bloco; oferece o imóvel que cabe (uma trava por imóvel)
@@ -1073,6 +1077,7 @@ async function executar(nome, entrada, ctx) {
       const q = `${m[1]}T${String(m[2]).padStart(2, '0')}:${m[3]}`, T = quandoMs(q), min = Number(m[2]) * 60 + Number(m[3]);
       if (!T || T < Date.now() + 5 * 60e3) return 'Esse horário já passou ou é daqui a menos de 5 minutos: não marque retorno, continue a conversa agora.';
       if (T > Date.now() + 400 * 864e5) return 'Só dá para marcar retorno para o próximo ano. Combine uma data dentro disso; nunca deixe para o cliente chamar.';   // 27/11/2026 (caso Duda): retorno de 8 dias virou "me manda um oi"
+      try { const mc = mesCitadoCliente(ctx.jid); if (mc) { const ini = quandoMs(mc.ano + '-' + String(mc.mes + 1).padStart(2, '0') + '-01T09:00'); if (ini && T < ini - 864e5) return `O cliente falou em ${MESES_PT[mc.mes]} ("${mc.frase}"): não marque retorno antes disso. Marque para ${MESES_PT[mc.mes]} (a partir de 01/${String(mc.mes + 1).padStart(2, '0')}/${mc.ano}) e chame agendar_retorno de novo.`; } } catch (e) { }   // 10/12/2026 (Igor, programador): caso Angii ("em abril" e marcou 25/03)
       if (min < minutos(ROT_INI) || min > minutos(ROT_FIM)) return `Você só chama clientes entre ${ROT_INI} e ${ROT_FIM}. Combine um horário dentro disso (ex.: amanhã às 09:00) e chame agendar_retorno de novo.`;
       estado.retornos = estado.retornos || {}; estado.retornos[ctx.jid] = { q, assunto: String(entrada.assunto || '').slice(0, 200), criado: Date.now() }; salvarEstado();
       log('retorno combinado', ctx.telefone || ctx.jid, q);
@@ -2038,6 +2043,14 @@ function revisorFixo(t, jaConversando) {   // consertos que não precisam da IA;
 }
 const rvPerguntas = (t) => (String(t).split('\n').filter(l => !RE_LINK_AGENDA.test(l) && !linhaDaAgenda(l)).join('\n').match(/\?/g) || []).length;
 // Lê na resposta dela uma promessa de chamar depois ("te chamo no fim da tarde", "amanhã às 10h eu te chamo") ou um adiamento deixado na mão do cliente ("quando puder, me chama") e devolve quando chamar ('AAAA-MM-DDTHH:MM'), dentro do horário das rotinas. '' = nada a marcar.
+// 10/12/2026 (Igor, programador): mês que o cliente citou nas últimas falas ("em abril já tenho o valor") -> { mes (0-11), ano, frase } ou null
+const MESES_PT = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+function falaRecenteCliente(jid) { const l = lerEsp(jid), fala = []; for (let i = l.length - 1; i >= 0 && fala.length < 3; i--) { const m = l[i]; if (m.autor === 'aviso' || m.tipo === 'reacao') continue; if (m.autor === 'cliente') fala.push(String(m.texto || '')); else if (fala.length) break; } return fala.reverse().join(' '); }
+function mesCitadoCliente(jid) {
+  const sc = semAcento(falaRecenteCliente(jid)).toLowerCase(); let r = null;
+  MESES_PT.forEach((n, k) => { const mm = new RegExp('[^.!?]{0,40}\\b(?:em|de|ate|no (?:comeco|inicio|meio|fim|final) de|pra|para|la (?:pra|para|por))\\s+' + semAcento(n) + '\\b[^.!?]{0,30}').exec(sc); if (mm) r = { mes: k, frase: mm[0].trim().slice(0, 80) }; });
+  if (!r) return null; const h = agoraSP(); r.ano = h.getFullYear() + (r.mes < h.getMonth() ? 1 : 0); return r;
+}
 function retornoDaFrase(t, agora) {
   const s = semAcento(String(t || '')).replace(/\s+/g, ' '), n = agora || agoraSP();
   const promete = /\b(te chamo|eu te chamo|te ligo|volto a te chamar|volto a falar (contigo|com voce))\b/.test(s);
@@ -2147,6 +2160,16 @@ function aplicarTravas(f, t) {
   try { gravarJson(TRAVAS_ARQ, travasGerente); } catch (e) { }
   return t;
 }
+// 10/12/2026 (Igor, programador): imóvel pronto ou com entrega em até 3 meses é tratado como pronto (regra de 03/12/2026): sai a frase de obra/parcela até a entrega
+const RE_OBRA_TXT = /em constru[çc][ãa]o|\bna planta\b|parcel\w*[^.!?\n]{0,40}at[ée] a entrega|por m[êe]s at[ée] a entrega|at[ée] a entrega das chaves|o resto (?:a gente |tu |voc[eê] )?parcel\w*/i;
+function obraVsPronto(pasta) { const fz = dadosDaFicha(pasta); return !!((fz.pronto || fz.entrega) && !prazoDaObra(fz).obra); }
+function tiraObraDePronto(t, pasta) {
+  if (!pasta || !RE_OBRA_TXT.test(t) || !obraVsPronto(pasta)) return t;
+  const re = new RegExp('(?:[^.!?\\n]|\\.(?=\\d))*(?:' + RE_OBRA_TXT.source + ')(?:[^.!?\\n]|\\.(?=\\d))*(?:[.!?](?!\\d))*[ \\t]*', 'gi');
+  const cut = (x) => x.replace(re, (m) => /^\s/.test(m) ? ' ' : '').replace(/[ \t]{2,}/g, ' ');
+  const sem = String(t).split(/(\[\[tts:[\s\S]*?\]\])/).map(pt => { const mt = /^\[\[tts:([\s\S]*?)\]\]$/.exec(pt); if (!mt) return cut(pt); const d = cut(mt[1]).trim(); return d ? '[[tts:' + d + ']]' : ''; }).join('').trim();
+  return sem.length >= 8 ? sem : 'Esse imóvel já está pronto ou entrega em poucos meses, então a entrada vai na assinatura e o que faltar dá pra parcelar depois das chaves. Quer que eu te mostre a conta?';
+}
 async function revisarSaida(f, t) {
   try {
     if (!t || f.dono) return t;
@@ -2183,8 +2206,10 @@ async function revisarSaida(f, t) {
     // 27/11/2026 (caso Bruno: em 25/11 ela ofereceu "terça, dia 17"): dia que já passou não sai; a frase sai e fica a pergunta do dia
     try { for (let k = 0; k < 3; k++) { const mm = /já passou \(([^)]+)\)/.exec(problemaNoRascunho(t) || ''); if (!mm) break; const esc = mm[1].replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&'); const sem = String(t).replace(new RegExp('(?:[^.!?\\n]|\\.(?=\\d))*' + esc + '(?:[^.!?\\n]|\\.(?=\\d))*(?:[.!?](?!\\d))*[ \\t]*', 'g'), '');   /* 10/12/2026 (Igor, programador): ponto do milhar */ if (sem === t || sem.trim().length < 8) break; t = sem.trimEnd(); if (!/\?/.test(t)) t += ' Qual dia da semana fica melhor pra ti?'; log('revisor: dia que já passou tirado', f.telefone || f.jid, mm[1]); } } catch (e) { }
     t = tiraCorrecao(t);
+    t = String(t).replace(/\s*\((?:sem diminutivo|regra\b|trocar por|troca por|nota interna|obs\.?:)[^)]{0,200}\)/gi, '');   // 10/12/2026 (Igor, programador): nota de revisão entre parênteses não vai ao cliente (caso Felipe Rocha)
+    try { if (!/📋/.test(t)) { const im = imovelDaConversa(f.jid); if (im && Date.now() - im.ts < 20 * 864e5) { const sem = tiraObraDePronto(t, im.pasta); if (sem !== t) { t = sem; log('revisor: imóvel pronto/até 3 meses dito como obra, frase tirada', f.telefone || f.jid, im.pasta); } } } } catch (e) { }   // 10/12/2026 (Igor, programador): casos Louise, Cleber, Feh
     try { t = aplicarTravas(f, t); } catch (e) { }   // 10/12/2026 (Igor, programador): travas do gerente rodam também em retomada e follow-up; o retorno do servidor é lido depois delas
-    try { if (!f.rotina && !(estado.retornos || {})[f.jid] && !(estado.visitas || {})[f.jid]) { const q = retornoDaFrase(t); if (q) { estado.retornos = estado.retornos || {}; estado.retornos[f.jid] = { q, assunto: 'Retorno marcado pelo servidor: ela disse "' + String(t).replace(/\s+/g, ' ').slice(0, 140) + '"', criado: Date.now(), auto: true }; salvarEstado(); log('revisor: retorno marcado pelo servidor', f.telefone || f.jid, q); } } } catch (e) { }
+    try { if (!f.rotina && !(estado.retornos || {})[f.jid] && !(estado.visitas || {})[f.jid] && !/\b(?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|mes que vem|proximo mes|ano que vem|\d+ (?:dias|meses|semanas))\b/.test(semAcento(falaRecenteCliente(f.jid)).toLowerCase())) { const q = retornoDaFrase(t);   /* 10/12/2026 (Igor, programador): cliente deu prazo longo (mês): o retorno é o do agendar_retorno, não o de amanhã (caso Angii) */ if (q) { estado.retornos = estado.retornos || {}; estado.retornos[f.jid] = { q, assunto: 'Retorno marcado pelo servidor: ela disse "' + String(t).replace(/\s+/g, ' ').slice(0, 140) + '"', criado: Date.now(), auto: true }; salvarEstado(); log('revisor: retorno marcado pelo servidor', f.telefone || f.jid, q); } } } catch (e) { }
     // 08/12/2026 (Djhonata, caso Jovania): "Essa é a planta" sem arquivo nenhum saindo. Se ela diz que está mandando agora e nenhum arquivo saiu nos últimos 3 min, a frase sai.
     try { const RE_MANDA = /(?:[^.!?\n]|\.(?=\d))*\b(?:(?:essa|esta|aqui) (?:é|e|está|esta) (?:a|o) (?:planta|projeto|foto|v[ií]deo)|segue (?:a|o|as|os) (?:planta|projeto|fotos?|v[ií]deos?))\b(?:[^.!?\n]|\.(?=\d))*(?:[.!?](?!\d))*[ \t]*/gi;   /* 10/12/2026 (Igor, programador): ponto do milhar */
       if (!f.rotina && RE_MANDA.test(t) && !lerEsp(f.jid).some(m => m.arquivo && m.tipo !== 'audio' && Date.now() - (m.ts || 0) < 3 * 60e3)) { const sem = String(t).replace(RE_MANDA, '').trim(); t = sem.length >= 8 ? sem : 'Me dá um minuto que eu confiro aqui e já te mando ✅'; log('revisor: disse que mandou arquivo sem mandar', f.telefone || f.jid);
@@ -2202,6 +2227,9 @@ async function revisarSaida(f, t) {
         feitos.push('uma pergunta só'); }
       } catch (e) { log('revisor: não deu para reescrever as perguntas', e.message); }
     }
+    // 10/12/2026 (Igor, programador): se a reescrita não deu, o servidor deixa só a última pergunta (caso Cleber, retomada com duas perguntas)
+    try { if (rvPerguntas(novo) >= 2 && !/\[\[tts:|https?:\/\/|📋/.test(novo)) { const qs = [...novo.matchAll(/(?:[^.!?\n]|\.(?=\d))*\?+[ \t]*/g)].map(x => x[0]).filter(x => x.trim());
+      if (qs.length >= 2) { let s2 = novo; for (const q of qs.slice(0, -1)) s2 = s2.replace(q, ''); s2 = s2.replace(/[ \t]+\n/g, '\n').replace(/^\s+/, '').trim(); if (s2.length >= 8 && rvPerguntas(s2) === 1) { novo = RV_MAIUSC(s2); feitos.push('uma pergunta só (servidor)'); } } } } catch (e) { }
     if (feitos.length) { log('revisor consertou', f.telefone || f.jid, feitos.join(' + ')); estado.revisor = estado.revisor || {}; const dia = agoraSP().toISOString().slice(0, 10); const d = estado.revisor[dia] = estado.revisor[dia] || {}; for (const k of feitos) d[k] = (d[k] || 0) + 1; for (const k of Object.keys(estado.revisor)) if (k < new Date(Date.now() - 15 * 864e5).toISOString().slice(0, 10)) delete estado.revisor[k]; salvarEstado(); }
     return novo;
   } catch (e) { log('revisor', e.message); return t; }
@@ -2524,6 +2552,25 @@ function adsContexto(jid, jaFalou) {   // linha que entra nas instruções da co
   return '';
 }
 
+// 10/12/2026 (Igor, programador): imóvel da conversa = o último mandado (vídeo/foto do CRM, oferta, follow-up) ou simulado; sem isso, o do Messenger ou do anúncio.
+// Casos Angii (vídeo do Horto pelo CRM e a conta saiu do Raiser I), Rosane e Vitor (vieram do Messenger e a assistente perguntou "qual imóvel").
+function imovelDaConversa(jid) {
+  let pasta = '', ts = 0;
+  try { for (const m of lerEsp(jid)) if (m.oferta && (m.ts || 0) >= ts) { pasta = m.oferta; ts = m.ts || 0; } } catch (e) { }
+  const s = (estado.sim || {})[jid]; if (s && s.ult && (s.ultEm || 0) > ts) { pasta = s.ult; ts = s.ultEm || 0; }
+  if (pasta && pastasImoveis().includes(pasta)) return { pasta, ts, de: 'conversa' };
+  const mz = (chats[jid] || {}).messenger; if (mz && mz.pasta && pastasImoveis().includes(mz.pasta)) return { pasta: mz.pasta, ts: mz.em || 0, de: 'messenger' };
+  try { const a = adsDoChat(jid); if (a && a.pasta) return { pasta: a.pasta, ts: a.em || 0, de: 'anuncio' }; } catch (e) { }
+  return null;
+}
+function imovelContexto(jid) {
+  if (!jid) return '';
+  let out = ''; const mz = (chats[jid] || {}).messenger;
+  if (mz && Date.now() - (mz.em || 0) < 30 * 864e5) out += `\nVEIO DO MESSENGER (${quandoFoi(mz.em)}): este cliente conversou antes no Messenger do Facebook, pelo anúncio ${String(mz.anuncio || '').slice(0, 200)}${mz.pasta ? ' (imóvel ' + dadosDaFicha(mz.pasta).nome + ', pasta "' + mz.pasta + '")' : ''}. O que ele disse lá: ${String(mz.resumo || '').slice(0, 700) || '(ver mensagens marcadas [Messenger])'}. Continue de onde parou: não pergunte de novo qual imóvel nem o que ele já disse lá (entrada, prazo).`;
+  const im = imovelDaConversa(jid);
+  if (im && im.de === 'conversa' && Date.now() - im.ts < 20 * 864e5) out += `\nIMÓVEL DA CONVERSA: o último imóvel mandado ou simulado para este cliente foi ${dadosDaFicha(im.pasta).nome} (pasta "${im.pasta}", ${quandoFoi(im.ts)}). Se ele perguntar entrada, valor, parcela ou entrega sem dizer qual imóvel, é deste: use ler_ficha e simular_fluxo deste.`;
+  return out;
+}
 // ---------- 1ª mensagem que o WhatsApp não decifrou (decisão do Djhonata, 12/11/2026) ----------
 // Se em 2 minutos o conteúdo não chegar e ninguém respondeu, a assistente faz a abertura normal, como com qualquer lead novo.
 const SEM_DECIFRAR_MS = Number(ENV.SEM_DECIFRAR_MS || 120e3), semDecifrarVistas = new Set();
@@ -3876,6 +3923,27 @@ function fuParecido(a, b) {   // 26/11/2026: quanto das palavras da mensagem nov
   const w = (s) => new Set(semAcento(String(s || '')).toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(p => p.length > 3));
   const A = w(a), B = w(b); if (A.size < 4 || B.size < 4) return 0; let i = 0; for (const p of A) if (B.has(p)) i++; return i / Math.min(A.size, B.size);
 }
+// 10/12/2026 (Igor, programador): o texto do follow-up tem que bater com a ficha da ref e com o que o cliente pediu (casos J Moreira 947, Patricia 890, Fernandes 834, Ingrid; Louise e Feh: pronto/até 3 meses dito como obra)
+function fuConfereFicha(msg, pasta, t8) {
+  const fz = dadosDaFicha(pasta), sf = semAcento(lerTexto(path.join(pasta, 'ficha.md'))).toLowerCase(), sm = semAcento(msg).toLowerCase(), nm = (fz.nome || pasta) + ' (ref ' + (geoRef(pasta) || '?') + ')';
+  const tipoF = semAcento(fz.tipo || '').toLowerCase(), z = prazoDaObra(fz);
+  if (RE_OBRA_TXT.test(msg) && obraVsPronto(pasta)) return 'o imóvel ' + nm + ' está pronto ou entrega em até 3 meses: é tratado como pronto (entrada na assinatura, o resto depois das chaves). Não diga "em construção", "na planta" nem "parcela até a entrega"';
+  if (/\bpront[oa]s?\b(?!\s+(?:em|ate|no|na|para|pra)\b)/.test(sm) && z.obra && !fz.pronto) return 'o texto diz "pronto", mas ' + nm + ' entrega em ' + String(fz.entrega.mes).padStart(2, '0') + '/' + fz.entrega.ano + ': escreva igual à ficha';
+  if (/\bterre[oa]s?\b/.test(sm) && /sobrado/.test(tipoF)) return 'o texto diz térreo, mas ' + nm + ' é sobrado: escreva igual à ficha';
+  if (/\bsobrados?\b/.test(sm) && /terreo/.test(tipoF)) return 'o texto diz sobrado, mas ' + nm + ' é térreo: escreva igual à ficha';
+  const qm = /\b(\d)\s*(?:quartos|dormitorios)\b/.exec(sm), qf = /\b(\d)\s*(?:quartos|dormitorios)\b/.exec(sf);
+  if (qm && qf && qm[1] !== qf[1]) return 'o texto diz ' + qm[1] + ' quartos, mas ' + nm + ' tem ' + qf[1] + ': escreva igual à ficha';
+  const bP = (/ - ([^(]+?)\s*\(ref/i.exec(pasta) || [])[1] || '', iP = bP ? geoBairro(bP) : -1, iMs = [...String(msg).matchAll(/\b(?:no|na|em|bairro)\s+(\p{Lu}[\p{L}]+(?:\s+(?:d[aeo]s?\s+)?\p{Lu}[\p{L}]+){0,2})/gu)].map(x => geoBairro(x[1])).filter(v => v >= 0);
+  if (iP >= 0 && iMs.length && !iMs.includes(iP) && !sm.includes(semAcento(bP).toLowerCase().trim())) return 'o texto cita outro bairro, mas ' + nm + ' fica no ' + bP.trim() + ': escreva igual à ficha (nome e bairro da ref)';
+  const pf = (typeof perfis !== 'undefined' && perfis[t8]) || {}, it = pf.int || {}, pTxt = semAcento(String(it.outros || '') + ' ' + String((pf.fin || {}).obs || '') + ' ' + String(it.tipo || '')).toLowerCase();
+  const tm = /\bate\s*(?:r\$\s*)?(\d{2,3})(?:[.,]000\b|\s*mil\b)/.exec(pTxt);
+  if (tm && fz.preco > Number(tm[1]) * 1000 * 1.02) return 'o cliente disse até ' + tm[1] + ' mil e ' + nm + ' custa ' + brl(fz.preco) + ': ofereça um imóvel dentro do teto dele';
+  if (/terre[oa]|planta baixa/.test(pTxt) && /sobrado/.test(tipoF)) return 'o cliente pediu casa térrea e ' + nm + ' é sobrado: ofereça um térreo';
+  const qq = Number(it.quartos) || 0, ss = Number(it.suites) || 0;
+  if (qq >= 2 && qf && Number(qf[1]) < qq) return 'o cliente pediu ' + qq + ' quartos e ' + nm + ' tem ' + qf[1] + ': ofereça outro';
+  if (ss >= 1) { const sn = /\b(\d)\s*suites?\b/.exec(sf), tem = sn ? Number(sn[1]) : (/\bsuite\b/.test(sf) ? 1 : 0); if (tem < ss) return 'o cliente pediu ' + ss + ' suíte' + (ss > 1 ? 's' : '') + ' e ' + nm + ' tem ' + tem + ': ofereça outro'; }
+  return '';
+}
 async function fuGerarUm(x) {
   x.status = 'gerando'; x.tent = (x.tent || 0) + 1;
   try {
@@ -3898,6 +3966,7 @@ async function fuGerarUm(x) {
       // 03/12/2026 (check-up, caso Rebeca: follow-up ofereceu "Park Residence", que não existe no catálogo): só sai oferta de imóvel que está no catálogo
       if (String(r.imovel || '').trim() && !acharPasta(String(r.imovel || ''))) throw new Error('o imóvel ofertado não está no catálogo (ref "' + String(r.imovel || '').slice(0, 30) + '"): ofereça um imóvel que esteja no CATALOGO, com o nome e o bairro iguais aos da tabela, e ponha a ref dele em "imovel"');
       { const pr = problemaNoRascunho(msg); if (pr) throw new Error(pr.replace(/^Não enviei: /, '').replace(/ Ajuste e envie de novo\.$/, '')); }
+      { const pzF = String(r.imovel || '').trim() ? acharPasta(String(r.imovel)) : ''; const cf = pzF ? fuConfereFicha(msg, pzF, x.tel8 || String(x.tel || '').replace(/\D/g, '').slice(-8)) : ''; if (cf) throw new Error(cf); }   // 10/12/2026 (Igor, programador)
       if (temChat) { const nossas = lerEsp(jid).filter(m => m.autor !== 'cliente' && m.autor !== 'aviso' && String(m.texto || '').length > 40).slice(-4); const igual = nossas.find(m => fuParecido(msg, m.texto) >= 0.6); if (igual) throw new Error('ficou parecida demais com uma mensagem que já mandamos ("' + String(igual.texto).slice(0, 90) + '"): escreva com um ângulo novo'); }   // 26/11/2026 (caso Inês)   // 24/11/2026: data que já passou, colchetes ou terceira pessoa: refaz
       x.mensagem = semDiminutivo(msg).slice(0, 1200); x.status = 'pronto';
       // 10/12/2026 (Djhonata: "tudo funcionando sem a minha presença"): follow-up pronto entra direto na fila de envio (50 por dia, travas de sempre)
@@ -5120,6 +5189,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
             return json(res, { ok: true, enviados });
           }
           let caminho = String(pa.caminho || '').replace(/^[a-z]:[\\/]+users[\\/]+public[\\/]+catalogo[\\/]+/i, ''), pastaA = '';
+          if (caminho) { try { pastaA = pastaDoCaminho(caminho) || ''; } catch (e) { } }   // 10/12/2026 (Igor, programador): vídeo/foto mandado pelo CRM por caminho também vira o imóvel da conversa (caso Angii)
           if (!caminho) { pastaA = pa.ref ? acharPasta(String(pa.ref)) || '' : ''; if (!pastaA) return json(res, { erro: 'imóvel não encontrado' }, 404); const mi = midiaDaOferta(pastaA); caminho = mi.video || mi.foto1 || ''; if (!caminho) return json(res, { erro: 'esse imóvel não tem vídeo nem foto na pasta' }, 404); }
           if (pa.naoRepetir) { const rtF = retornoFuturo(jid); if (rtF) return json(res, { erro: 'este cliente já recebeu o combinado: pediu para ser chamado ' + descreverQuando(rtF.q) + '. Nada de oferta antes disso.', jaRecebeu: 1 }, 409); }
           if (pa.naoRepetir) { const jaR = jaRecebeuImovel(jid, String(pa.naoRepetir)); if (jaR) return json(res, { erro: 'este cliente já recebeu esse imóvel em ' + quandoFoi(jaR) + '. Não mandei de novo.', jaRecebeu: jaR }, 409); }   // 23/11/2026 (caso Gabriele): o mesmo imóvel não vai duas vezes para o mesmo cliente
@@ -5980,6 +6050,9 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
                 else if (lerConv(alvo).some(it => it.role === 'user' && !/^\[Messenger\]/.test(String(it.texto || '')))) job.whatsapp = 'já conversa no WhatsApp: segue por lá';
                 if (!job.whatsapp) {
                   estado.msgrZap[tel] = { id, nome, anuncio: String(p.anuncio || '').slice(0, 300), em: Date.now() }; salvarEstado();
+                  try { const an = String(p.anuncio || ''), rf = (/\bref\.?\s*:?\s*(\d{2,5})\b/i.exec(an) || /-(\d{2,5})$/.exec(id) || [])[1], mk = (/(?:mkt-|marketplace\/item\/)(\d{6,25})/i.exec(an) || [])[1];
+                    let pz = rf ? acharPasta(rf) || '' : ''; if (!pz && mk && adsMapa['mkt-' + mk] && adsMapa['mkt-' + mk].pasta) pz = adsMapa['mkt-' + mk].pasta;
+                    const cz = chats[alvo] || (chats[alvo] = {}); cz.messenger = { id, anuncio: an.slice(0, 300), pasta: pz && pastasImoveis().includes(pz) ? pz : '', em: Date.now(), resumo: msgs.filter(m => m.de === 'cliente').map(m => String(m.texto).replace(/\s+/g, ' ').slice(0, 200)).join(' | ').slice(-700) }; salvarChats(); } catch (e) { log('messenger -> whatsapp: imóvel não gravado', e.message); }   // 10/12/2026 (Igor, programador): a Bia continua de onde parou (casos Rosane 786 e Vitor 973)
                   if (!lerConv(alvo).some(it => /^\[Messenger\]/.test(String(it.texto || '')))) { for (const m of msgs) anotar(alvo, m.de === 'cliente' ? 'user' : 'assistant', '[Messenger] ' + String(m.texto).slice(0, 1500)); for (const r of job.respostas) anotar(alvo, 'assistant', '[Messenger] ' + r); }
                   const instr = `(sistema) [WHATSAPP DEPOIS DO MESSENGER] Este cliente veio do anúncio do Marketplace (${String(p.anuncio || 'imóvel do anúncio').slice(0, 300)}) e passou este WhatsApp no Messenger; a conversa de lá está acima, marcada [Messenger]. Mande AGORA a primeira mensagem aqui no WhatsApp: cumprimente pelo nome, diga que é o Djhonata, do anúncio do Marketplace (o imóvel e o bairro), e retome exatamente o ponto onde a conversa parou, respondendo o que ficou pendente. O que ele pediu lá (fotos, vídeo, planta, a conta) MANDE AGORA aqui, com enviar_arquivo ou simular_fluxo: foi para isso que ele passou o número (Djhonata, 09/12/2026). Se não pediu nada, mande o vídeo do imóvel com enviar_arquivo. Curto, sem repetir o que já foi dito lá, e termine com UMA pergunta. Ao registrar no CRM, anote "veio do Marketplace (Messenger)".`;
                   liberado24h.add(alvo);   // quem passou o número pediu o contato: a assistente pode puxar a conversa
