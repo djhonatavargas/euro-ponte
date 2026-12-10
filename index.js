@@ -646,7 +646,7 @@ function simularFluxo(e) {
   return {
     texto: L.join('\n'),
     resumo: `${f.nome}, ${brl(f.preco)}, sinal ${brl(sinal)}${parcelaUsada ? ', parcela ' + brl(parcelaUsada) : ''}${fgtsUsado ? ', FGTS ' + brl(fgtsUsado) : ''}${nBal ? `, ${nBal} reforço(s) de fim de ano de ${brl(balaoV)}` : ''}${naEntrega >= 1 ? ', na entrega das chaves ' + brl(naEntrega) : ''}${posTxt}${falta ? ', falta combinar ' + brl(falta) : ''}, financiamento ${brl(financ)} (avaliação ${brl(av)}${f.aval ? ' da ficha' : ''})`,
-    financ, entrada, av, preco: f.preco, renda: renda || 0, pasta, nome: f.nome, parcelas: n, falta, parcFin, baloes: nBal, naEntrega, entregaMin,
+    financ, entrada, av, preco: f.preco, renda: renda || 0, pasta, nome: f.nome, parcelas: n, falta, parcFin, baloes: nBal, naEntrega, entregaMin, reforcosTot: (nBal || 0) * (balaoV || 0),   // 10/12/2026 (Igor, programador): total dos reforços, para o exemplo de sinal
     sinalPadrao: !informado(e.sinal), acimaDoPreco: av > f.preco, temReforco: q > 0, temFgts: fgtsUsado > 0, reforcoDoCliente: informado(e.reforco), semBalao: informado(e.balao) && balaoV < 1, temPos: !!posTxt
   };
 }
@@ -944,8 +944,8 @@ async function executar(nome, entrada, ctx) {
       if (r.sinalPadrao && (entrada.fgts === undefined || entrada.fgts === null || entrada.fgts === '') && (!entrada.completo || !ms.perg[r.pasta])) { const jaPergEnt = !!ms.perg[r.pasta] && Date.now() - ms.perg[r.pasta] > 15000; ms.perg[r.pasta] = Date.now();   // 26/11/2026 (Djhonata): primeiro a entrada em reais e deixar o cliente dizer quanto tem
         if (jaPergEnt) {   // 30/11/2026 (Djhonata): já perguntou e ele não disse quanto tem -> exemplo: parcela de até R$ 1.500 por mês até a entrega (+3 meses) e a diferença é o sinal; imóvel pronto = entrada inteira
           const nEx = Number(r.parcelas) || 0, cem = (v) => Math.round(v / 100) * 100;
-          if (nEx > 0) { const sinalEx = Math.max(10000, cem(r.entrada - 1500 * nEx)), parcEx = Math.max(0, (r.entrada - sinalEx) / nEx);
-            return 'O CLIENTE NÃO DISSE QUANTO TEM DEPOIS DE PERGUNTADO (regra EXEMPLO DE ENTRADA, Djhonata 30/11/2026): NÃO repita a pergunta "tu consegue esse valor todo" e não mande o bloco. Dê o exemplo numa mensagem curta: "Pra tu ter uma ideia: com ' + brl(sinalEx) + ' de sinal tu consegue comprar esse, e o resto da entrada fica em ' + nEx + ' parcelas de ' + brl(parcEx) + ' por mês até a casa ficar pronta. No sinal eu aceito carro ou moto também. Tu consegue esse sinal?" (se ele perguntou outra coisa junto, responda também, curto). Se ele disser que tem menos, chame simular_fluxo com sinal = o valor dele e refaça a conta; depois pergunte, uma coisa por vez, se tem Fundo de Garantia pra usar na entrega e se consegue dar um reforço. Parcelar depois das chaves é só último recurso, caso a caso, e nunca prometido no WhatsApp.'; }
+          if (nEx > 0) { const extrasEx = Math.max(0, (Number(r.reforcosTot) || 0) + (Number(r.naEntrega) || 0)), sinalEx = Math.max(10000, cem(r.entrada - extrasEx - 1500 * nEx)), parcEx = Math.max(0, (r.entrada - extrasEx - sinalEx) / nEx);   /* 10/12/2026 (Igor, programador): reforços e chaves não entram no sinal (caso Luan) */
+            return 'O CLIENTE NÃO DISSE QUANTO TEM DEPOIS DE PERGUNTADO (regra EXEMPLO DE ENTRADA, Djhonata 30/11/2026): NÃO repita a pergunta "tu consegue esse valor todo" e não mande o bloco. Dê o exemplo numa mensagem curta: "Pra tu ter uma ideia: com ' + brl(sinalEx) + ' de sinal tu consegue comprar esse, e o resto da entrada fica em ' + nEx + ' parcelas de ' + brl(parcEx) + ' por mês até a casa ficar pronta' + (extrasEx >= 1 ? ', mais ' + brl(extrasEx) + ' em reforços e na entrega das chaves, como está na conta' : '') + '. No sinal eu aceito carro ou moto também. Tu consegue esse sinal?" (se ele perguntou outra coisa junto, responda também, curto). Se ele disser que tem menos, chame simular_fluxo com sinal = o valor dele e refaça a conta; depois pergunte, uma coisa por vez, se tem Fundo de Garantia pra usar na entrega e se consegue dar um reforço. Parcelar depois das chaves é só último recurso, caso a caso, e nunca prometido no WhatsApp.'; }
           return 'O CLIENTE NÃO DISSE QUANTO TEM DEPOIS DE PERGUNTADO (regra EXEMPLO DE ENTRADA, Djhonata 30/11/2026): NÃO repita a mesma pergunta e não mande o bloco. Este imóvel está pronto ou entrega em até 3 meses (Djhonata, 04/12/2026): "Pra tu ter uma ideia: com R$ 10 mil de sinal, o resto da entrada pode ficar em parcelas depois das chaves, se a construtora aceitar. Quanto tu consegue dar de sinal?" Se ele disser quanto tem, chame simular_fluxo com sinal = o valor dele (o pós-chaves já sai no bloco). Se o que ele tem não chega à metade da entrada de ' + brl(r.entrada) + ', ofereça junto um imóvel real mais barato cuja entrada cabe, como primeiro passo.';
         }
         if (!(Number(r.parcelas) > 0)) return `O CLIENTE AINDA NÃO DISSE QUANTO TEM (regras ENTRADA INTEIRA PRIMEIRO e ENTREGA EM ATÉ 3 MESES, Djhonata 03/12/2026; caso Louise 08/12/2026): este imóvel está PRONTO ou entrega em até 3 meses, então é tratado como pronto: a entrada vai na assinatura e NÃO existe parcela até a entrega. NÃO mande o bloco da simulação agora. NUNCA diga que ele está em construção, que o sinal segura a casa ou que o resto da entrada se parcela até a entrega. Diga a entrada em reais e pergunte quanto ele tem, curto: "A entrada desse é ${brl(r.entrada)}, e como ele já tá pra entregar, ela vai na assinatura. Tu consegue esse valor todo, ou uma parte?" (se ele perguntou outra coisa junto, responda também, curto). Se ele disser que tem só uma parte, chame simular_fluxo com sinal = o valor dele: o que faltar sai em parcelas depois das chaves, se a construtora aceitar.`;
@@ -1156,6 +1156,8 @@ async function executar(nome, entrada, ctx) {
       // "Em negociação" é só de quem já veio ao escritório: quem move para lá é o Djhonata, no CRM. A assistente fica em atendimento.
       if (/^negocia/i.test(String(entrada.novoStatus || ''))) { entrada.novoStatus = 'atendimento'; log('registrar_crm: a assistente pediu negociacao, ficou em atendimento'); }
       if (/^(desistiu|sem_interesse)$/i.test(String(entrada.novoStatus || '')) && EH_VER_COM_CONJUGE(entrada)) { entrada.novoStatus = 'atendimento'; log('registrar_crm: "vou ver com o marido" não é desistência, ficou em atendimento', ctx.telefone || ctx.jid); }
+      // 10/12/2026 (Igor, programador): "parcela não cabe / vou juntar mais" é objeção, não desistência (casos Suzana 09/12 e Leila 10/12): sem frase explícita de desistir, fica em atendimento
+      if (/^(desistiu|sem_interesse)$/i.test(String(entrada.novoStatus || '')) && ctx.jid && !ctx.dono && EH_OBJECAO_PRECO(ctx.jid, entrada)) { entrada.novoStatus = 'atendimento'; log('registrar_crm: objeção de parcela/preço não é desistência, ficou em atendimento', ctx.telefone || ctx.jid); }
       const st = String(entrada.novoStatus || '').toLowerCase();
       if (st === 'visita_marcada' && entrada.data) guardarVisita(ctx.jid, String(entrada.data), String(entrada.hora || ''), 'assistente');
       if (['remarcar', 'sem_interesse', 'sem_perfil', 'pausado', 'desistiu', 'negociacao'].includes(st)) cancelarVisita(ctx.jid, st);
@@ -1284,7 +1286,7 @@ function audioNatural(f, ctx, t) {
     t = String(t || ''); if (/\[\[\s*tts\s*:/i.test(t)) return t;
     if (testeAudioGrupo(ctx) !== 'A' || ((estado.prefAudio || {})[f.jid] || 0) < 0) return t;
     if (lerEsp(f.jid).filter(m => m.autor === 'ia' || m.autor === 'voce').slice(-3).some(m => m.tipo === 'audio')) return t;
-    const par = t.split(/\n\s*---\s*\n|\n\s*\n/).map(s => s.trim()).find(s => s.length >= 40 && s.length <= 420 && !/https?:\/\/|www\.|R\$|\d{1,2}\/\d{1,2}|[✨📍📐💰📅🏦📋🏠🏡🛏🚗🔑]|^\s*[-•*➡]/mu.test(s));
+    const par = t.split(/\n\s*---\s*\n|\n\s*\n/).map(s => s.trim()).find(s => s.length >= 40 && s.length <= 420 && !/https?:\/\/|www\.|R\$|\d{1,2}\/\d{1,2}|[✨📍📐💰📅🏦📋🏠🏡🛏🚗🔑]|^\s*[-•*➡]/mu.test(s) && (s.match(/\d+(?:[.,]\d+)*/g) || []).length <= 1);   /* 10/12/2026 (Igor, programador): áudio com no máximo UM número (regra ÁUDIO) */
     if (!par || t.indexOf(par) < 0) return t;
     const fala = par.replace(/[✅🙏🏼🙏]/gu, '').replace(/\bFGTS\b/g, 'Fundo de Garantia').replace(/\bITBI\b/g, 'imposto de transmissão').replace(/\*/g, '').replace(/\s+/g, ' ').trim();
     if (fala.length < 30) return t;
@@ -1532,6 +1534,12 @@ const EH_VER_COM_CONJUGE = (e) => {   // 03/12/2026: só trava quem disse que va
   const t = String((e || {}).resultado || '') + ' ' + String((e || {}).resumo || '');
   return /\b(ver|conversar|falar|mostrar|decidir|combinar|pensar)\b[^.;\n]{0,30}\b(marido|esposa|esposo|mulher|namorad\w*|noiv\w*|companheir\w*|fam[ií]lia|c[oô]njuge)\b/i.test(t) && !/(n[ãa]o quer|comprou|fechou com outr|j[áa] comprou|sem perfil|n[ãa]o tem interesse|planos mudaram|n[ãa]o vou conseguir|n[ãa]o vai dar|desist)/i.test(t);
 };   // 30/11/2026: "vou ver com meu marido" não é desistência
+const EH_OBJECAO_PRECO = (jid, e) => {   // 10/12/2026 (Igor, programador): só desiste quem disse claramente; parcela/entrada que não cabe ou 'vou juntar' é objeção
+  const cli = lerEsp(jid).filter(m => m.autor === 'cliente' && String(m.texto || '').trim()).slice(-3).map(m => String(m.texto)).join(' ');
+  const t = cli + ' ' + String((e || {}).resultado || '') + ' ' + String((e || {}).resumo || '');
+  if (/(n[ãa]o quero mais|desist|j[áa] comprei|comprei (?:um|uma|outr)|fechei com|fechamos com|n[ãa]o tenho (?:mais )?interesse|n[ãa]o me (?:chame|mande)|pode tirar|para de me)/i.test(cli)) return false;
+  return /(parcela|entrada|or[çc]amento|caro|n[ãa]o (?:d[áa]|cabe|consigo pagar)|juntar|guardar dinheiro|entrada (?:melhor|maior)|pronta|outro bairro|mais barat)/i.test(t);
+};
 const BAIRROS_VOC = ['Jardim Iririú','Jardim Iririu','Iririú','Iririu','Comasa','Aventureiro','Boa Vista','Espinheiros','Jardim Paraíso','Jardim Paraiso','Vila Nova','Adhemar Garcia','Fátima','Fatima','Parque Guarani','Petrópolis','Petropolis','Saguaçu','Saguacu','Costa e Silva','Floresta','Itaum','Guanabara','Bucarein','Centro','Glória','Gloria','América','America','Pirabeiraba','Rio Bonito','Morro do Meio','Paranaguamirim','Ulysses Guimarães','Jarivatuba','Zona Industrial Tupy'];
 function semVocativoErrado(t) {
   let x = String(t || '');
@@ -2023,7 +2031,7 @@ function revisorFixo(t, jaConversando) {   // consertos que não precisam da IA;
     y = y.replace(/\b(?:vou|deixa eu|preciso) (?:ver|confirmar|checar|conferir|falar|conversar)(?: isso)? com o Djhonata\b/giu, () => { marca('terceira pessoa'); return 'vou ver isso'; });
     y = y.replace(/(?<!pr[oó]pri[oa] )\b(?:o )?Djhonata (?:j[aá] )?(te |lhe )?(mostra|explica|responde|retorna|liga|chama|passa|confirma|manda|fala|atende|v[eê])(?!\p{L})/giu, (m, te, v) => { marca('terceira pessoa'); return 'eu ' + (te ? 'te ' : '') + (CONJ[semAcento(v).toLowerCase()] || v); });
     y = y.replace(/(?<!pr[oó]pri[oa] )\b(?:o )?Djhonata vai (te |lhe )?/giu, (m, te) => { marca('terceira pessoa'); return 'eu vou ' + (te ? 'te ' : ''); });
-    const semChamar = y.replace(/[^.!?\n✅]*(?:(?<!\p{L})[eé] s[oó] (?:me )?(?:chamar|falar|avisar|mandar mensagem)\b|\bqualquer coisa,? (?:(?<!\p{L})[eé] s[oó] )?me (?:fala|chama|avisa|manda mensagem)(?: aqui| por aqui)?(?!\p{L}))[^.!?\n]*[.!?]*[ \t]*/giu, '');
+    const semChamar = y.replace(/(?:[^.!?\n✅]|\.(?=\d))*(?:(?<!\p{L})[eé] s[oó] (?:me )?(?:chamar|falar|avisar|mandar mensagem)\b|\bqualquer coisa,? (?:(?<!\p{L})[eé] s[oó] )?me (?:fala|chama|avisa|manda mensagem)(?: aqui| por aqui)?(?!\p{L}))(?:[^.!?\n]|\.(?=\d))*(?:[.!?](?!\d))*[ \t]*/giu, '');   /* 10/12/2026 (Igor, programador): ponto do milhar (R$ 48.600) não é fim de frase */
     if (semChamar !== y && semChamar.trim().length >= 8) { y = semChamar.trimEnd(); marca('"é só me chamar"'); }
     return y !== x ? RV_MAIUSC(y) : x; });
   return { texto: t, feitos };
@@ -2131,7 +2139,7 @@ function aplicarTravas(f, t) {
       if (!new RegExp(tv.re, 'i').test(t)) continue;
       if (tv.cliente) { const uc = String(((lerEsp(f.jid).filter(m => m.autor === 'cliente').pop()) || {}).texto || ''); if (!new RegExp(tv.cliente, 'i').test(uc)) continue; }
       if (tv.acao === 'trocar') t = String(t).replace(new RegExp(tv.re, 'gi'), String(tv.por || ''));
-      else if (tv.acao === 'tirar') { const sem = String(t).replace(new RegExp('[^.!?\\n]*(?:' + tv.re + ')[^.!?\\n]*[.!?]*[ \\t]*', 'gi'), '').trim(); t = sem.length >= 8 ? sem : String(tv.substituto || 'Me dá um minuto que eu confiro aqui e já te falo ✅'); }
+      else if (tv.acao === 'tirar') { const sem = String(t).replace(new RegExp('(?:[^.!?\\n]|\\.(?=\\d))*(?:' + tv.re + ')(?:[^.!?\\n]|\\.(?=\\d))*(?:[.!?](?!\\d))*[ \\t]*', 'gi'), '').trim();   /* 10/12/2026 (Igor, programador): ponto do milhar não corta a frase */ t = sem.length >= 8 ? sem : String(tv.substituto || 'Me dá um minuto que eu confiro aqui e já te falo ✅'); }
       if (tv.avisar || tv.acao === 'avisar') { estado.avisos = [...(estado.avisos || []), { id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), ts: Date.now(), jid: f.jid, nome: f.nome || '', telefone: f.telefone || '', texto: ('Trava do gerente "' + (tv.id || tv.re) + '": ' + String(tv.motivo || '')).slice(0, 600), tipo: 'duvida', auto: true }].slice(-80); salvarEstado(); }
       tv.vezes = (tv.vezes || 0) + 1; tv.ultima = Date.now(); log('trava do gerente', tv.id || tv.re, f.telefone || f.jid);
     } catch (e) { log('trava do gerente inválida', tv && tv.id, e.message); }
@@ -2155,7 +2163,6 @@ async function revisarSaida(f, t) {
       if (pm && !f.rotina && !(estado.avisos || []).some(a => a.jid === f.jid && a.tipo === 'duvida' && !a.feito && Date.now() - (a.ts || 0) < 6 * 3600e3)) { const uc = lerEsp(f.jid).filter(m => m.autor === 'cliente' && String(m.texto || '').trim()).pop();
         estado.avisos = [...(estado.avisos || []), { id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), ts: Date.now(), jid: f.jid, nome: f.nome || '', telefone: f.telefone || '', texto: ('Ela prometeu confirmar e não anotou a dúvida. O que ela disse: "' + pm[0].trim().slice(0, 220) + '". Última mensagem do cliente: "' + String((uc || {}).texto || '').replace(/\s+/g, ' ').slice(0, 220) + '"').slice(0, 600), tipo: 'duvida', auto: true }].slice(-80); salvarEstado(); log('revisor: promessa de confirmar anotada para o CRM', f.telefone || f.jid); } } catch (e) { }
     // Retorno prometido sem marcar (17/11/2026, caso da Elaine: "te chamo no fim da tarde" e ninguém chamou; e da Daiane: "quando achar um horário, me chama"). Se ela prometeu chamar, ou deixou para o cliente chamar, e não usou agendar_retorno, o servidor marca o retorno.
-    try { if (!f.rotina && !(estado.retornos || {})[f.jid] && !(estado.visitas || {})[f.jid]) { const q = retornoDaFrase(t); if (q) { estado.retornos = estado.retornos || {}; estado.retornos[f.jid] = { q, assunto: 'Retorno marcado pelo servidor: ela disse "' + String(t).replace(/\s+/g, ' ').slice(0, 140) + '"', criado: Date.now(), auto: true }; salvarEstado(); log('revisor: retorno marcado pelo servidor', f.telefone || f.jid, q); } } } catch (e) { }
     // 24/11/2026 (Djhonata, caso Maxsuéli): (1) "no escritório quem te atende sou eu mesmo" confunde: quem atende é o Djhonata.
     // (2) cliente disse "vou ver com ele e te retorno" (sem perguntar nada): agradece e espera, sem empurrar horário.
     try { if (!f.rotina) {
@@ -2174,11 +2181,12 @@ async function revisarSaida(f, t) {
         else if (!/caixa|banco|financiamento|financiad/.test(st)) { f._direto = true; t = 'Direto com a construtora fica só a entrada. O restante é financiado pela Caixa: todo imóvel nosso passa pelo financiamento em algum momento. Quer que eu te mostre como fica a entrada?'; log('revisor: pagamento direto com a construtora, resposta corrigida', f.telefone || f.jid); }
       } } } catch (e) { }
     // 27/11/2026 (caso Bruno: em 25/11 ela ofereceu "terça, dia 17"): dia que já passou não sai; a frase sai e fica a pergunta do dia
-    try { for (let k = 0; k < 3; k++) { const mm = /já passou \(([^)]+)\)/.exec(problemaNoRascunho(t) || ''); if (!mm) break; const esc = mm[1].replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&'); const sem = String(t).replace(new RegExp('[^.!?\\n]*' + esc + '[^.!?\\n]*[.!?]*[ \\t]*', 'g'), ''); if (sem === t || sem.trim().length < 8) break; t = sem.trimEnd(); if (!/\?/.test(t)) t += ' Qual dia da semana fica melhor pra ti?'; log('revisor: dia que já passou tirado', f.telefone || f.jid, mm[1]); } } catch (e) { }
+    try { for (let k = 0; k < 3; k++) { const mm = /já passou \(([^)]+)\)/.exec(problemaNoRascunho(t) || ''); if (!mm) break; const esc = mm[1].replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&'); const sem = String(t).replace(new RegExp('(?:[^.!?\\n]|\\.(?=\\d))*' + esc + '(?:[^.!?\\n]|\\.(?=\\d))*(?:[.!?](?!\\d))*[ \\t]*', 'g'), '');   /* 10/12/2026 (Igor, programador): ponto do milhar */ if (sem === t || sem.trim().length < 8) break; t = sem.trimEnd(); if (!/\?/.test(t)) t += ' Qual dia da semana fica melhor pra ti?'; log('revisor: dia que já passou tirado', f.telefone || f.jid, mm[1]); } } catch (e) { }
     t = tiraCorrecao(t);
-    try { if (!f.rotina) t = aplicarTravas(f, t); } catch (e) { }
+    try { t = aplicarTravas(f, t); } catch (e) { }   // 10/12/2026 (Igor, programador): travas do gerente rodam também em retomada e follow-up; o retorno do servidor é lido depois delas
+    try { if (!f.rotina && !(estado.retornos || {})[f.jid] && !(estado.visitas || {})[f.jid]) { const q = retornoDaFrase(t); if (q) { estado.retornos = estado.retornos || {}; estado.retornos[f.jid] = { q, assunto: 'Retorno marcado pelo servidor: ela disse "' + String(t).replace(/\s+/g, ' ').slice(0, 140) + '"', criado: Date.now(), auto: true }; salvarEstado(); log('revisor: retorno marcado pelo servidor', f.telefone || f.jid, q); } } } catch (e) { }
     // 08/12/2026 (Djhonata, caso Jovania): "Essa é a planta" sem arquivo nenhum saindo. Se ela diz que está mandando agora e nenhum arquivo saiu nos últimos 3 min, a frase sai.
-    try { const RE_MANDA = /[^.!?\n]*\b(?:(?:essa|esta|aqui) (?:é|e|está|esta) (?:a|o) (?:planta|projeto|foto|v[ií]deo)|segue (?:a|o|as|os) (?:planta|projeto|fotos?|v[ií]deos?))\b[^.!?\n]*[.!?]*[ \t]*/gi;
+    try { const RE_MANDA = /(?:[^.!?\n]|\.(?=\d))*\b(?:(?:essa|esta|aqui) (?:é|e|está|esta) (?:a|o) (?:planta|projeto|foto|v[ií]deo)|segue (?:a|o|as|os) (?:planta|projeto|fotos?|v[ií]deos?))\b(?:[^.!?\n]|\.(?=\d))*(?:[.!?](?!\d))*[ \t]*/gi;   /* 10/12/2026 (Igor, programador): ponto do milhar */
       if (!f.rotina && RE_MANDA.test(t) && !lerEsp(f.jid).some(m => m.arquivo && m.tipo !== 'audio' && Date.now() - (m.ts || 0) < 3 * 60e3)) { const sem = String(t).replace(RE_MANDA, '').trim(); t = sem.length >= 8 ? sem : 'Me dá um minuto que eu confiro aqui e já te mando ✅'; log('revisor: disse que mandou arquivo sem mandar', f.telefone || f.jid);
         estado.avisos = [...(estado.avisos || []), { id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), ts: Date.now(), jid: f.jid, nome: f.nome || '', telefone: f.telefone || '', texto: 'A assistente ia dizer que mandou a planta/foto sem o arquivo sair. Confira e mande o arquivo para o cliente.', tipo: 'duvida', auto: true }].slice(-80); salvarEstado(); } } catch (e) { }
     if (/📋/.test(t)) return t;
@@ -2190,7 +2198,8 @@ async function revisarSaida(f, t) {
         const sis = 'Você revisa uma mensagem de WhatsApp escrita por um corretor de imóveis para um cliente. Reescreva a mensagem mantendo o mesmo conteúdo, o mesmo tom, as mesmas palavras sempre que possível e todas as marcações exatamente como estão ([[tts:...]], linhas com ---, links, emojis, quebras de linha). A única mudança: ela tem de terminar com UMA única pergunta, a que mais faz a conversa andar (normalmente a última). As outras perguntas saem ou viram uma afirmação curta. Não acrescente informação, não explique nada e não use aspas. Responda só com a mensagem reescrita.';
         const rr = String(await claudeTexto(sis, novo, 1500, 0) || '').trim();
         const mesmasMarcas = (a, b) => ['[[tts:', '---', 'http'].every(m => (a.split(m).length === b.split(m).length));
-        if (rr && rvPerguntas(rr) === 1 && rr.length > novo.length * 0.55 && rr.length < novo.length * 1.15 && mesmasMarcas(novo, rr) && !/^NO_REPLY/.test(rr)) { novo = rr; feitos.push('uma pergunta só'); }
+        if (rr && rvPerguntas(rr) === 1 && rr.length > novo.length * 0.55 && rr.length < novo.length * 1.15 && mesmasMarcas(novo, rr) && !/^NO_REPLY/.test(rr) && !/(j[áa] respondi|n[ãa]o repito|em texto|no [áa]udio|nada a dizer|a mensagem (?:original|acima)|reescrev)/i.test(rr.replace(/\[\[tts:[^\]]*\]\]/g, ''))) { novo = rr;   // 10/12/2026 (Igor, programador): nota do revisor ('já respondi no áudio...') não vai ao cliente
+        feitos.push('uma pergunta só'); }
       } catch (e) { log('revisor: não deu para reescrever as perguntas', e.message); }
     }
     if (feitos.length) { log('revisor consertou', f.telefone || f.jid, feitos.join(' + ')); estado.revisor = estado.revisor || {}; const dia = agoraSP().toISOString().slice(0, 10); const d = estado.revisor[dia] = estado.revisor[dia] || {}; for (const k of feitos) d[k] = (d[k] || 0) + 1; for (const k of Object.keys(estado.revisor)) if (k < new Date(Date.now() - 15 * 864e5).toISOString().slice(0, 10)) delete estado.revisor[k]; salvarEstado(); }
@@ -3199,7 +3208,7 @@ async function responder(f) {
     try {
       const txt = saida.join('\n'), convite = /escrit[oó]rio/i.test(txt) && /(\b\d{1,2}h\b|\bàs \d{1,2}|\bas \d{1,2})/i.test(txt);
       if ((ctx.fotoEscritorio || convite) && !mandouHaPouco(f.jid, m => m.arquivo === 'c/' + FOTO_ESCRITORIO, AGENDA_VALE) && fs.existsSync(path.join(CATALOGO, FOTO_ESCRITORIO))) {
-        if (await enviarArquivo(f.jid, FOTO_ESCRITORIO, 'Esse é o nosso escritório, pra você achar fácil ✅', 'ia', f.extra) === 'Enviado.') log('foto do escritório enviada', f.telefone || f.jid);
+        if (await enviarArquivo(f.jid, FOTO_ESCRITORIO, 'Esse é o nosso escritório, pra tu achar fácil ✅', 'ia', f.extra) === 'Enviado.') log('foto do escritório enviada', f.telefone || f.jid);
       }
     } catch (e) { log('foto do escritório: falhou', e.message); }
   }
@@ -3856,6 +3865,13 @@ REGRA FINAL DO FOLLOW-UP (27/11/2026, vale acima de todos os ganchos e exemplos 
 Responda SOMENTE com um JSON válido, sem texto antes ou depois:
 {"decisao": "enviar|desistiu|sem_perfil|nao_cliente", "motivo": "frase curta", "analise": "1 ou 2 frases: o que ele procurava, onde parou e qual gancho você usou", "prioridade": 1, "imovel": "ref do imóvel ofertado, só o número", "mensagem": "texto da mensagem ou vazio"}`;
 }
+function primeiroJson(txt, i) {   // 10/12/2026 (Igor, programador): devolve só o primeiro objeto JSON do texto (a IA às vezes manda dois)
+  let d = 0, str = false, esc = false;
+  for (let k = i; k < txt.length; k++) { const c = txt[k];
+    if (str) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') str = false; continue; }
+    if (c === '"') str = true; else if (c === '{') d++; else if (c === '}' && --d === 0) return txt.slice(i, k + 1); }
+  return '';
+}
 function fuParecido(a, b) {   // 26/11/2026: quanto das palavras da mensagem nova já estava numa mensagem nossa (0 a 1)
   const w = (s) => new Set(semAcento(String(s || '')).toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(p => p.length > 3));
   const A = w(a), B = w(b); if (A.size < 4 || B.size < 4) return 0; let i = 0; for (const p of A) if (B.has(p)) i++; return i / Math.min(A.size, B.size);
@@ -3867,7 +3883,7 @@ async function fuGerarUm(x) {
     const system = sistema({ jid: temChat ? jid : '', telefone: x.tel, nome: x.nome, dono: false, notas: [] });
     const txt = await claudeTexto(system, fuTarefa(x, temChat ? fuConversa(jid) : '') + (x.erro && x.tent > 1 ? '\n\nATENÇÃO: a mensagem anterior foi recusada por este motivo: ' + x.erro + ' Escreva outra sem esse problema.' + (/parecida demais/.test(x.erro) ? ' Ofereça OUTRO imóvel do catálogo (outra ref) e comece a frase de outro jeito.' : '') + (/JSON|não escreveu a mensagem/.test(x.erro) ? ' Devolva um único JSON válido, com o campo "mensagem" preenchido e sem aspas duplas dentro dos textos.' : '') : ''), 1500);
     const i = txt.indexOf('{'), j = txt.lastIndexOf('}'); if (i < 0 || j < i) { log('follow-up: resposta sem JSON', x.tel, JSON.stringify(String(txt).slice(0, 160))); throw new Error('a IA não devolveu o JSON'); }
-    const r = JSON.parse(txt.slice(i, j + 1));
+    const r = JSON.parse(primeiroJson(txt, i) || txt.slice(i, j + 1));   // 10/12/2026 (Igor, programador): lê só o primeiro objeto JSON (erro 'Unexpected non-whitespace character after JSON')
     if (x.status !== 'gerando') return;   // cancelado enquanto a IA pensava (ex.: o cliente voltou a escrever)
     let semPerfil = r.decisao === 'sem_perfil', dec = semPerfil ? 'desistiu' : ['enviar', 'desistiu', 'nao_cliente'].includes(r.decisao) ? r.decisao : 'enviar';
     // 26/11/2026: sem o cliente ter escrito nada neste WhatsApp, a IA não pode dar desistência (ela tinha marcado 46 perdidos importados como desistiu)
@@ -3875,6 +3891,10 @@ async function fuGerarUm(x) {
     Object.assign(x, { decisao: dec, motivo: String(r.motivo || '').slice(0, 300), analise: String(r.analise || '').slice(0, 700), prioridade: Math.max(1, Math.min(5, Math.round(Number(r.prioridade) || 1))), imovel: String(r.imovel || '').slice(0, 120), geradoEm: Date.now(), erro: '', jid: temChat ? jid : '' });
     if (dec === 'enviar') {
       const msg = String(r.mensagem || '').trim(); if (!msg) throw new Error('a IA não escreveu a mensagem');
+      // 10/12/2026 (Igor, programador): a IA às vezes põe o preço em mil como ref ("400"): acha o imóvel pelo nome que está na mensagem
+      try { const rf = String(r.imovel || '').trim(), precoMil = /^\d{3}$/.test(rf) && new RegExp('(?:\\b' + rf + '(?:[.,]\\d{3})?\\s*mil|R\\$\\s*' + rf + '\\.\\d{3})', 'i').test(msg);
+        if (rf && (precoMil || !acharPasta(rf))) { const sm = semAcento(msg).toLowerCase(); const p = pastasImoveis().find(n => { const nm = semAcento(path.basename(n).replace(/\(ref \d+\).*$/i, '')).toLowerCase().split(' - ')[0].trim(); return nm.length >= 6 && sm.includes(nm); });
+          const m2 = p && /\(ref (\d+)\)/.exec(path.basename(p)); if (m2) { r.imovel = m2[1]; x.imovel = m2[1]; } else if (precoMil) throw new Error('em "imovel" vai a REF do catálogo, não o preço em mil ("' + rf + '"): ponha a ref do imóvel ofertado'); } } catch (e) { if (/REF do catálogo/.test(e.message)) throw e; }
       // 03/12/2026 (check-up, caso Rebeca: follow-up ofereceu "Park Residence", que não existe no catálogo): só sai oferta de imóvel que está no catálogo
       if (String(r.imovel || '').trim() && !acharPasta(String(r.imovel || ''))) throw new Error('o imóvel ofertado não está no catálogo (ref "' + String(r.imovel || '').slice(0, 30) + '"): ofereça um imóvel que esteja no CATALOGO, com o nome e o bairro iguais aos da tabela, e ponha a ref dele em "imovel"');
       { const pr = problemaNoRascunho(msg); if (pr) throw new Error(pr.replace(/^Não enviei: /, '').replace(/ Ajuste e envie de novo\.$/, '')); }
