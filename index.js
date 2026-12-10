@@ -1545,6 +1545,8 @@ function rotuloEquipe(texto, autor) {
 async function enviarTexto(jid, texto, autor = 'ia', extra) {
   if (!sock || !conectado || !String(texto || '').trim()) return null;
   try { if (ehDono(pnDe(jid) || jid) && !(estado.teste && estado.teste.ativo)) texto = rotuloEquipe(texto, autor); } catch (e) { }
+  // 10/12/2026 (resumo da manhã chegou duas vezes, 09h02 e 09h04): a mesma mensagem para o Djhonata não sai de novo em 20 minutos (horários e o rótulo não contam na comparação)
+  try { if (ehDono(pnDe(jid) || jid)) { const k = String(texto).replace(/\d{1,2}[:h]\d{2}/g, '').replace(/\s+/g, ' ').trim().slice(0, 400); global.__ultDono = (global.__ultDono || []).filter(x => Date.now() - x.t < 20 * 60e3); if (global.__ultDono.some(x => x.k === k)) { log('mensagem repetida para o Djhonata: não saiu de novo'); return 'repetida'; } global.__ultDono.push({ k, t: Date.now() }); } } catch (e) { }
   let citada = null; { const mc = RE_CITA.exec(String(texto)); if (mc) { try { citada = acharCitada(jid, mc[1]); } catch (e) { } } texto = String(texto).replace(new RegExp(RE_CITA.source, 'gi'), '').replace(/^\s+/, ''); }
   if (!String(texto || '').trim()) return null;
   if (autor === 'ia') texto = semVocativoErrado(semDiminutivo(semJoinha(texto)));
