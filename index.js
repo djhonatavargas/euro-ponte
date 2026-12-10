@@ -271,7 +271,8 @@ O Djhonata é corretor da Euro Consultoria Imobiliária (Joinville). Você atend
 - Se ele mandar só um link, arquivo, contato ou nome sem dizer o que fazer, pergunte curto o que ele quer ("Quer que eu mande esse link para o João?") e só mande depois que ele confirmar.
 - Perguntas sobre imóveis: use ler_ficha, imoveis_perto ou distancia. Sobre visitas e horários: agenda_visita (consultar) e a lista de visitas abaixo. Não invente dados; se não souber, diga que não achou.
 - Se ele pedir uma informação de cliente que você não tem aqui, diga isso em uma linha (ele vê tudo no CRM).
-- Áudio dele chega transcrito como [áudio do Djhonata, transcrito]: "...". Responda ao conteúdo normalmente.`;
+- Áudio dele chega transcrito como [áudio do Djhonata, transcrito]: "...". Responda ao conteúdo normalmente.
+- PEDIDO PARA OUTRO FUNCIONÁRIO (10/12/2026, Djhonata): os avisos que ele recebe vêm de uma equipe: Heitor (gerente), Davi (negociações), Caio (Marketplace e Messenger), Téo (cadastro de imóveis), Lúcia (financeiro), Nina (marketing) e Rafa (follow-up). Você é a Bia (atendimento). Quando ele chamar um deles pelo nome ("Heitor, ...", "Téo atualiza...", "Caio responde..."), ou responder a um aviso de um deles, a mensagem NÃO é para você e NÃO é um cliente: use pedido_equipe (quem = o nome, pedido = o que ele pediu, com os dados que ele deu) e responda só "Anotado, já passei pro <nome>." Nunca procure esse nome nos clientes. Se o pedido também mudar algo que você usa (ex.: "o 745 está pronto"), trate daqui pra frente como ele disse.`;
 // 03/12/2026 (Djhonata, economia): o CATALOGO e a CONDIÇÃO DE COMPRA vão só com os bairros da conversa e os vizinhos (divisa ou até 10 min).
 // Sem bairro na conversa, vai a região central (regra BAIRRO RESPONDIDO). Fica num bloco de cache separado, depois das regras, que são iguais para todos.
 const BAIRROS_CENTRAIS = ['Aventureiro', 'Iririú', 'Jardim Iririú', 'Boa Vista', 'Comasa'];
@@ -387,6 +388,7 @@ const FERRAMENTAS = [
   { name: 'fipe_veiculo', description: 'Consulta a tabela FIPE de um carro ou moto que o cliente quer dar na entrada e já devolve os 80% que a Euro considera para abater a entrada. Use SEMPRE que o cliente falar em dar carro ou moto no negócio e não disser quanto vale (ou para conferir o valor que ele disse), em vez de dizer que o Djhonata confirma. Mande tipo = "carro" ou "moto", marca (você sabe pela conversa ou pelo modelo: Cerato é Kia, Onix é Chevrolet, Gol é VW, CG é Honda), modelo (pode ter a versão: "cerato 1.6 automático", "onix lt 1.0") e ano = ano MODELO com 4 dígitos. Se o cliente não disse o ano, pergunte antes de consultar.', input_schema: { type: 'object', properties: { tipo: { type: 'string' }, marca: { type: 'string' }, modelo: { type: 'string' }, ano: { type: 'string' } }, required: ['marca', 'modelo'] } },
 ];
 // Só quando quem escreve é o Djhonata (WhatsApp pessoal, modo teste desligado): seção 13 do AGENTS.md
+const FERRAMENTA_PEDIDO = { name: 'pedido_equipe', description: 'Passa um pedido do Djhonata para outro funcionário da equipe (Heitor, Davi, Caio, Téo, Lúcia, Nina ou Rafa). Use quando ele chamar um deles pelo nome ou responder a um aviso deles. quem = o nome do funcionário. pedido = o que ele pediu, completo, com refs, nomes e valores que ele deu.', input_schema: { type: 'object', properties: { quem: { type: 'string' }, pedido: { type: 'string' } }, required: ['quem', 'pedido'] } };
 const FERRAMENTA_DONO = { name: 'mandar_ao_cliente', description: 'Manda uma mensagem a um cliente a pedido do Djhonata, falando como o Djhonata. cliente = nome ou telefone do cliente, como o Djhonata citou (ou o do último aviso). texto = a mensagem para o cliente (pode ter [[tts:...]] para áudio e linhas com --- para separar mensagens). combinado = resumo curto da orientação do Djhonata sobre esse cliente, para seguir nas próximas conversas com ele.', input_schema: { type: 'object', properties: { cliente: { type: 'string' }, texto: { type: 'string' }, combinado: { type: 'string' } }, required: ['cliente', 'texto'] } };
 
 function pastasTodas() {
@@ -1163,6 +1165,16 @@ async function executar(nome, entrada, ctx) {
       // 23/11/2026 (Djhonata, cliente final 5803): cliente que recusou vai para Desistiu na hora e a conversa trava; a despedida desta vez ainda sai (autoTrava).
       if ((st === 'desistiu' || st === 'sem_interesse') && ctx.jid && !ctx.dono) { entrada.novoStatus = 'desistiu'; estado.pausas[ctx.jid] = Date.now() + 182 * 864e5; ctx.autoTrava = true; salvarEstado(); log('desistiu: card movido e assistente travada nesta conversa', ctx.telefone || ctx.jid); }
       if (st === 'pausado' && ctx.jid) { estado.pausas[ctx.jid] = Date.now() + 7 * 864e5; ctx.autoTrava = true; salvarEstado(); log('pausado pela assistente: conversa travada, o Djhonata assume', ctx.telefone || ctx.jid); }
+    }
+    if (nome === 'pedido_equipe') {
+      if (!ctx.dono || (estado.teste && estado.teste.ativo)) return 'Só o Djhonata pode pedir isso.';
+      const quem = String(entrada.quem || '').trim().slice(0, 30), ped = String(entrada.pedido || '').trim().slice(0, 1000);
+      if (!quem || !ped) return 'Faltou o nome do funcionário ou o pedido.';
+      estado.pedidosEquipe = (estado.pedidosEquipe || []).filter(x => !x.feito || Date.now() - (x.t || 0) < 7 * 864e5).slice(-80);
+      const id = 'w' + Date.now().toString(36);
+      estado.pedidosEquipe.push({ id, t: Date.now(), em: new Date().toISOString(), quem, pedido: ped, feito: false });
+      salvarEstado(); log('pedido do Djhonata para ' + quem, ped.slice(0, 120));
+      return 'Pedido anotado para ' + quem + ' (id ' + id + '). O Heitor pega na próxima ronda (ou na hora, se o CRM estiver aberto). Responda só: Anotado, já passei pro ' + quem + '.';
     }
     if (nome === 'mandar_ao_cliente') {
       if (!ctx.dono || (estado.teste && estado.teste.ativo)) return 'Só o Djhonata pode pedir isso.';
@@ -3099,7 +3111,7 @@ async function responder(f) {
   const system = sistema(ctx);
   const tIniResp = Date.now();   // o que o cliente mandar depois disto chegou no meio da resposta
   const messages = montarMensagens(f.jid, f.imagens, f.rotina);
-  const ferramentas = f.dono && !(estado.teste && estado.teste.ativo) ? [...FERRAMENTAS, FERRAMENTA_DONO] : FERRAMENTAS;
+  const ferramentas = f.dono && !(estado.teste && estado.teste.ativo) ? [...FERRAMENTAS, FERRAMENTA_DONO, FERRAMENTA_PEDIDO] : FERRAMENTAS;
   if (!f.rotina) { try { await sock.sendPresenceUpdate('composing', f.jid); } catch (e) { } }
   const saida = [], textosIA = [], paradas = [];
   let usouFerramenta = false, cutucou = 0, corrigiuId = 0;
@@ -5864,6 +5876,13 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           let erros = []; try { erros = fs.readFileSync(path.join(DADOS, 'ponte.log'), 'utf8').split('\n').slice(-600).filter(l => /erro|error|falh|exce/i.test(l)).slice(-25).map(l => l.slice(0, 220)); } catch (e) { }
           let midia = 0; try { midia = fs.readdirSync(MIDIA).length; } catch (e) { }
           return json(res, { ok: true, pasta: 'dados/backups/' + quando, copias: antigos.length, feitos, pastas, problemas, regras, saude: { conectado, numero: meuNumero, noArHaMin: Math.round(process.uptime() / 60), memoriaMB: Math.round(process.memoryUsage().rss / 1e6), node: process.version, disco, chats: Object.keys(chats).length, midia, videos: { rodando: vid.rodando || '', faltam: vidFaltando().length }, errosRecentes: erros } });
+        }
+        else if (ac === 'pedidos_equipe') {   // 10/12/2026: pedidos que o Djhonata fez pelo WhatsApp a um funcionário. texto = JSON {feito: [ids]} marca como feitos
+          let q = {}; try { q = JSON.parse(texto || '{}') || {}; } catch (e) { }
+          const fz = new Set([].concat(q.feito || [])); let mud = 0;
+          for (const x of (estado.pedidosEquipe || [])) if (fz.has(x.id) && !x.feito) { x.feito = true; x.feitoEm = new Date().toISOString(); mud++; }
+          if (mud) salvarEstado();
+          return json(res, { ok: true, marcados: mud, abertos: (estado.pedidosEquipe || []).filter(x => !x.feito), recentes: (estado.pedidosEquipe || []).slice(-15) });
         }
         else if (ac === 'ensaio') {   // texto = JSON {msgs:[...], nome, audio} começa; sem msgs devolve o andamento
           let p = {}; try { p = JSON.parse(String(b.texto || '{}')); } catch (e) { }
