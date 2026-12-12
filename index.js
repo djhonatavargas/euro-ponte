@@ -1486,6 +1486,7 @@ function registrarEspelho(jid, m, { silencioso = false } = {}) {
   if (m.autor === 'cliente' && !m.auto && m.ts > (c.ultCliente || 0)) c.ultCliente = m.ts;
   if (m.autor !== 'cliente' && c.ultNossa !== undefined && m.ts > c.ultNossa) c.ultNossa = m.ts;   // 25/11/2026: última mensagem nossa (Djhonata, assistente ou aviso) para o cliente   // 24/11/2026: resposta automática de conta comercial não conta como "o cliente escreveu"
   if (m.autor === 'cliente' && !silencioso) c.naoLidas = (c.naoLidas || 0) + 1;
+  if ((m.autor === 'celular' || m.autor === 'voce') && m.ts) { if (m.ts > (c.lidoEm || 0)) c.lidoEm = m.ts; if (m.ts >= (c.ultCliente || 0)) c.naoLidas = 0; }   // 12/12/2026: ele respondeu pelo celular ou pelo CRM, então já viu a conversa
   salvarChats();
   if (!silencioso) emitir('msg', { jid, msg: m, chat: chatPublico(jid) });
 }
@@ -4307,7 +4308,7 @@ async function iniciarWhatsApp() {
         if (!estado.whatsDesligado) timerReconectar = setTimeout(() => iniciarWhatsApp().catch(e => log('erro reconectar', e.message)), espera);
       }
     });
-    s.ev.on('messages.update', (ups) => { for (const u of ups || []) { try { if (u && u.key && u.key.fromMe && u.update && Number(u.update.status) >= 3) entregaConfirmar(u.key.id); } catch (e) { } } });
+    s.ev.on('messages.update', (ups) => { for (const u of ups || []) { try { if (u && u.key && u.key.fromMe && u.update && Number(u.update.status) >= 3) entregaConfirmar(u.key.id); else if (u && u.key && !u.key.fromMe && u.update && Number(u.update.status) >= 4) lidaNoCelular(u.key.remoteJid); } catch (e) { } } });
     s.ev.on('message-receipt.update', (ups) => { for (const u of ups || []) { try { if (u && u.key && u.key.fromMe) entregaConfirmar(u.key.id); } catch (e) { } } });
     // 27/11/2026 (Djhonata: "consegue ver os 3 pontinhos?"): guarda quando o cliente está digitando ou gravando áudio
     s.ev.on('presence.update', ({ id, presences }) => { try { for (const [k, p] of Object.entries(presences || {})) { const st = p && p.lastKnownPresence; for (const j of new Set([id, k].filter(Boolean))) { if (st === 'composing' || st === 'recording') digitandoCli.set(j, Date.now()); else if (st === 'paused' || st === 'available' || st === 'unavailable') digitandoCli.delete(j); } } } catch (e) { } });
@@ -4441,7 +4442,12 @@ function unirDuplicadas() {   // mesma pessoa em duas conversas (número e códi
 // Todo dia às 22h: primeiro atualiza as etiquetas pelo último status que o CRM mandou, depois arquiva quem já comprou ou desistiu,
 // os perdidos, corretores, construtores e contatos pessoais. Quem está em atendimento, visita, negociação, remarcar, com etiqueta
 // Importante, com mensagem não lida ou que falou nas últimas 24 h fica. Se a pessoa escrever de novo, a conversa desarquiva sozinha.
-function catArquivo(jid) {
+// 12/12/2026 (Djhonata: "as conversas que estão no arquivado e não lidas, desarquiva"): conversa não lida que precisa dele não vai para o arquivo,
+// e a que vai é marcada como lida antes. "Não lida" para o servidor = o cliente escreveu depois da última vez em que ele viu (celular, CRM)
+// ou em que o servidor marcou como lida.
+function naoLidaServidor(jid) { const c = chats[jid] || {}; return (c.naoLidas || 0) > 0 || ((c.ultCliente || 0) > (c.lidoEm || 0) && Date.now() - (c.ultCliente || 0) < 30 * 864e5); }
+function catArquivo(jid) { const k = catArquivoBase(jid); return k && naoLidaServidor(jid) && motivoNaoLer(jid) ? '' : k; }
+function catArquivoBase(jid) {
   if (!jidValido(jid) || ehDono(pnDe(jid) || jid)) return '';
   const c = chats[jid] || {}; if (c.arquivado) return '';
   const t = tel8Chat(jid), agora = Date.now(), uc = ultCli(jid);
@@ -4741,15 +4747,15 @@ function limparDuvidas() {
 setInterval(() => { try { limparDuvidas(); } catch (e) { log('limpar dúvidas', e.message); } }, 30 * 60e3);
 const autoArq = { rodando: false };
 async function arquivarAutomatico(simular) {
-  const porCat = {}, alvos = [];
-  for (const jid of Object.keys(chats)) { const k = catArquivo(jid); if (k) { porCat[k] = (porCat[k] || 0) + 1; alvos.push(jid); } }
-  if (simular) { const fica = {}; for (const jid of Object.keys(chats)) { const c = chats[jid] || {}; if (c.arquivado || catArquivo(jid)) continue; const t = tel8Chat(jid); const s = t ? (estado.crmStatus || {})[t] || 'sem card' : 'sem telefone'; fica[s] = (fica[s] || 0) + 1; } return { total: alvos.length, porCat, ficam: fica }; }
+  const porCat = {}, alvos = []; let seguradas = 0;
+  for (const jid of Object.keys(chats)) { const k = catArquivo(jid); if (k) { porCat[k] = (porCat[k] || 0) + 1; alvos.push(jid); } else if (catArquivoBase(jid)) seguradas++; }
+  if (simular) { const fica = {}; for (const jid of Object.keys(chats)) { const c = chats[jid] || {}; if (c.arquivado || catArquivo(jid)) continue; const t = tel8Chat(jid); const s = t ? (estado.crmStatus || {})[t] || 'sem card' : 'sem telefone'; fica[s] = (fica[s] || 0) + 1; } return { total: alvos.length, porCat, ficam: fica, seguradas }; }
   if (autoArq.rodando || !sock || !conectado) return { total: 0, porCat, erro: 'ocupado ou desconectado' };
-  autoArq.rodando = true; let feitos = 0, falhas = 0;
-  try { for (const jid of alvos.slice(0, 400)) { if (!sock || !conectado) break; if (!catArquivo(jid)) continue; try { await arquivarChat(jid, true); feitos++; } catch (e) { falhas++; } await dorme(400); } }
+  autoArq.rodando = true; let feitos = 0, falhas = 0, lidas = 0;
+  try { for (const jid of alvos.slice(0, 400)) { if (!sock || !conectado) break; if (!catArquivo(jid)) continue; try { try { if (await marcarLidaWhats(jid)) { lidas++; await dorme(250); } } catch (e) { } await arquivarChat(jid, true); feitos++; } catch (e) { falhas++; } await dorme(400); } }
   finally { autoArq.rodando = false; }
-  log('arquivamento automático:', feitos, 'arquivadas', falhas ? 'falhas ' + falhas : '', JSON.stringify(porCat));
-  return { total: alvos.length, feitos, falhas, porCat };
+  log('arquivamento automático:', feitos, 'arquivadas', lidas ? '(' + lidas + ' marcadas como lidas antes)' : '', seguradas ? '| ' + seguradas + ' não lidas que precisam dele ficaram fora' : '', falhas ? 'falhas ' + falhas : '', JSON.stringify(porCat));
+  return { total: alvos.length, feitos, falhas, lidas, seguradas, porCat };
 }
 setInterval(async () => {
   try {
@@ -4943,7 +4949,32 @@ function motivoNaoLer(jid) {
   const doCliente = l.slice(k + 1).filter(m => !m.auto);
   if (doCliente.some(m => ['image', 'video', 'document'].includes(m.tipo))) return 'cliente mandou foto ou arquivo';
   if (doCliente.some(m => RE_RECLAMA.test(String(m.texto || '')))) return 'cliente reclamou';
+  // 12/12/2026 (Djhonata): cliente que falou por último e ficou sem resposta (a assistente não responde quem desistiu, já comprou, corretor,
+  // construtor ou contato pessoal) também fica não lido e fora do arquivo, até ele ver no celular ou alguém responder.
+  // "Ok", "obrigado" e figurinha não contam; meia hora de espera para a assistente responder; depois de 30 dias deixa de segurar.
+  const semEmoji = (t) => semAcento(String(t || '')).replace(/[\p{Extended_Pictographic}\u200d\ufe0f\u{1F3FB}-\u{1F3FF}]/gu, ' ').replace(/\s+/g, ' ').trim();   // "ok 👍" e "obrigada 🙏" são só agradecimento
+  const reais = doCliente.filter(m => { const t = String(m.texto || '').trim(), x = semEmoji(t); return m.tipo !== 'sticker' && (t || m.tipo === 'audio') && !(t && !x) && !RE_ACK(x); });
+  const ultR = reais.length ? reais[reais.length - 1].ts || 0 : 0;
+  if (ultR && ultR > (c.lidoEm || 0) && Date.now() - ultR > 30 * 60e3 && Date.now() - ultR < 30 * 864e5) return 'cliente esperando resposta';
   return '';
+}
+async function marcarLidaWhats(jid) {   // 12/12/2026: marca UMA conversa como lida no WhatsApp dele, se o servidor a tem como não lida
+  const c = chats[jid]; if (!c || !sock || !conectado || !naoLidaServidor(jid)) return false;
+  let k = c.ultKey, ts = c.ultKeyTs;
+  if (!k) { const l = lerEsp(jid); const u = l[l.length - 1]; if (u && u.id) { k = { id: u.id, fromMe: u.autor !== 'cliente' }; ts = u.ts; } }
+  if (!k) return false;
+  await sock.chatModify({ markRead: true, lastMessages: [{ key: { remoteJid: jid, id: k.id, fromMe: !!k.fromMe }, messageTimestamp: Math.floor((ts || c.ult || Date.now()) / 1000) }] }, jid);
+  c.naoLidas = 0; c.lidoEm = Date.now(); salvarChats(); return true;
+}
+// 12/12/2026: quando ele abre a conversa no celular (ou no WhatsApp Web), o WhatsApp avisa os outros aparelhos; o servidor passa a tratar a conversa como lida.
+const lidasCel = { n: 0, logEm: 0 };
+function lidaNoCelular(jid) {
+  try {
+    let alvo = acharJid(String(jid || '')); if (!chats[alvo]) { const pn = pnDe(alvo); if (pn && chats[pn]) alvo = pn; }
+    const c = chats[alvo]; if (!c || !jidValido(alvo)) return;
+    c.lidoEm = Date.now(); c.naoLidas = 0; salvarChats(); lidasCel.n++;
+    if (Date.now() - lidasCel.logEm > 3600e3) { lidasCel.logEm = Date.now(); log('lidas no celular: o servidor recebeu aviso de leitura (' + lidasCel.n + ' desde que ligou)'); }
+  } catch (e) { }
 }
 async function marcarLidasOrganizar() {
   if (!sock || !conectado) return { erro: 'WhatsApp desconectado' };
@@ -5665,13 +5696,26 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
         else if (ac === 'conectar') { await conectarWhatsApp(); await new Promise(r => setTimeout(r, 2500)); }
         else if (ac === 'lido') { if (chats[jid]) { chats[jid].naoLidas = 0; salvarChats(); } }
         else if (ac === 'arquivo_auto') { const r = await arquivarAutomatico(b.on !== true); return json(res, { resultado: r, ultimo: estado.autoArqUlt || null }); }
+        else if (ac === 'arquivo_nao_lidas') {   // 12/12/2026: conversas arquivadas que o servidor tem como não lidas. Sem on: só lista. on = true: desarquiva em segundo plano; texto {"modo": "todas"} ou só as que precisam dele
+          let p = {}; try { p = JSON.parse(b.texto || '{}') || {}; } catch (e) { }
+          const itens = Object.keys(chats).filter(j => jidValido(j) && chats[j] && chats[j].arquivado && naoLidaServidor(j) && !['celular', 'voce'].includes(chats[j].ultAutor))
+            .map(j => { const c = chats[j]; return { jid: j, nome: c.nome || contatos[j] || '', tel8: tel8Chat(j), ult: c.ult || 0, ultAutor: c.ultAutor || '', ultTexto: String(c.ultTexto || '').slice(0, 80), motivo: motivoNaoLer(j), etiquetas: etiquetasDe(j).map(e => e.nome) }; }).sort((x, y) => y.ult - x.ult);
+          if (b.on !== true) return json(res, { ok: true, total: itens.length, precisam: itens.filter(x => x.motivo).length, itens: itens.slice(0, 300) });
+          const quais = itens.filter(x => p.modo === 'todas' || x.motivo).map(x => x.jid);
+          (async () => { let feitos = 0, falhas = 0; for (const j of quais) { if (!sock || !conectado) break; try { await arquivarChat(j, false); feitos++; } catch (e) { falhas++; } await dorme(400); } log('arquivo: desarquivadas as não lidas', feitos, falhas ? 'falhas ' + falhas : '', p.modo === 'todas' ? '(todas)' : '(só as que precisam dele)'); })();
+          return json(res, { ok: true, desarquivando: quais.length, modo: p.modo === 'todas' ? 'todas' : 'precisam' });
+        }
         else if (ac === 'arquivar') {
           let alvos = []; try { alvos = JSON.parse(b.texto || '[]'); } catch (e) { }
           if (!Array.isArray(alvos)) alvos = []; if (jidValido(jid)) alvos.push(jid);
           const ok = [], falhas = [];
-          for (const j of alvos.filter(jidValido)) { try { await arquivarChat(j, b.on); ok.push(j); } catch (e) { falhas.push(j + ': ' + e.message); } await new Promise(r => setTimeout(r, 350)); }
-          log(b.on ? 'arquivadas' : 'desarquivadas', ok.length, 'conversas', falhas.length ? 'falhas ' + falhas.length : '');
-          const o = { feitos: ok.length, falhas };
+          const validos = alvos.filter(jidValido), pulados = [];
+          for (const j of validos) {
+            if (b.on && validos.length > 1 && naoLidaServidor(j) && motivoNaoLer(j)) { pulados.push(j); continue; }   // 12/12/2026: em lote, a conversa não lida que precisa dele não vai para o arquivo
+            try { if (b.on) { try { await marcarLidaWhats(j); } catch (e) { } } await arquivarChat(j, b.on); ok.push(j); } catch (e) { falhas.push(j + ': ' + e.message); } await new Promise(r => setTimeout(r, 350));
+          }
+          log(b.on ? 'arquivadas' : 'desarquivadas', ok.length, 'conversas', pulados.length ? '| ' + pulados.length + ' não lidas que precisam dele ficaram fora' : '', falhas.length ? 'falhas ' + falhas.length : '');
+          const o = { feitos: ok.length, falhas }; if (pulados.length) o.pulados = pulados.length;
           if (!alvos.length) o.falhas.push('nenhuma conversa');
           b._resultado = o;
         }
