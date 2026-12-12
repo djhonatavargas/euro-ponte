@@ -693,10 +693,12 @@ function projetosDaPasta(p) { try { return fs.readdirSync(path.join(CATALOGO, p)
 // 12/12/2026 (check-up do Djhonata, caso Rosane): "Quer ver a planta dele?" -> "SIM" não contava como pedido: o projeto era barrado e a resposta virava outra pergunta.
 // Agora o sim curto a uma oferta nossa de planta, projeto ou fotos vale como pedido.
 const RE_ACEITE_CURTO = /^(?:(?:s+i+m+|ss+|s|sim[,!. ]+(?:por favor|quero|pode|manda|claro)|quero(?: sim| ver)?|pode(?: ser| sim| mandar| enviar)?|manda(?: sim| a[ií])?|mande|envia|claro|bora|ok|okay|isso|por favor|gostaria|aham|uhum|com certeza)[\s!.,🙏👍🏻🏼🏽😊✅]*|[👍👌✅][\s👍👌✅🏻🏼🏽]*)$/iu;
+// Oferta de MANDAR um arquivo ("Quer que eu te mande a planta?", "Quer ver as fotos?"). "No escritório eu te mostro o projeto. Pode ser?" não é oferta de arquivo: é convite.
+const RE_OFERTA_ARQ = /(?:quer(?:es)? que eu (?:te )?(?:mand|envi)\w*|posso (?:te )?(?:mandar|enviar)|te (?:mando|envio)|(?:mando|envio) (?:pra|para) (?:ti|voc[êe]s?)|quer(?:es)? (?:ver|receber|dar uma olhada n?))[^.?!\n]{0,60}(?<![\p{L}])(?:a planta|as plantas|o projeto|os projetos|(?:as |mais |umas |algumas )?fotos|o v[íi]deo)(?![\p{L}])[^.?!\n]*\?/iu;
 function aceitouOfertaDe(jid, re) {
   try { const dele = String(textoRecenteCliente(jid) || '').trim(); if (!dele || !RE_ACEITE_CURTO.test(dele)) return false;
     const h = lerConv(jid); let i = h.length - 1; while (i >= 0 && h[i].role === 'user') i--;
-    const nos = i >= 0 ? String(h[i].texto || '').slice(-500) : ''; return re.test(nos) && /\?/.test(nos); } catch (e) { return false; }
+    const nos = i >= 0 ? String(h[i].texto || '').slice(-500) : ''; const of = RE_OFERTA_ARQ.exec(nos); return !!of && re.test(of[0]); } catch (e) { return false; }
 }
 function clientePediuProjeto(jid) { return /\b(plantas?|projetos?|pdf|layout)\b/i.test(textoRecenteCliente(jid)) || aceitouOfertaDe(jid, /\b(plantas?|projetos?)\b/i); }
 function clientePediuFotos(jid) { return /\b(fotos?|imagens?)\b/i.test(textoRecenteCliente(jid)) || aceitouOfertaDe(jid, /\b(fotos?|imagens?)\b/i); }
@@ -3074,7 +3076,7 @@ function montarMensagens(jid, imagens, rotina) {
     if (/(conta|entrada|parcela|simula)/i.test(nos) && /(quer|posso|te mostr|te mand|mont)/i.test(nos) && /^(s+i*m+|ss+|quero|quero sim|pode|pode ser|pode mandar|manda|claro|bora|ok|isso|por favor|sim,? por favor|sim,? quero|gostaria)[\s!.,🙏👍🏻🏼🏽😊]*$/i.test(dele))
       ult.content[0].text += '\n\n(sistema, regra CONTA PROMETIDA É CONTA ENVIADA) Ele disse sim à conta que você ofereceu. Siga agora O CAMINHO DA CONTA: chame simular_fluxo do imóvel; se ele já disse quanto tem, mande o bloco; se não disse, diga a entrada em reais e pergunte quanto ele consegue. Não troque por vídeo, convite ou "pessoalmente", e não diga que a conta fecha sem o bloco.';
     // 12/12/2026 (check-up do Djhonata, caso Rosane): "sim" à planta, às fotos ou ao vídeo que você ofereceu -> o arquivo sai agora
-    else if (/\b(plantas?|projetos?|fotos?|v[íi]deo)\b/i.test(nos) && /\?/.test(nos) && /(quer|posso|te mostr|te mand|mando|te envi|envio)/i.test(nos) && RE_ACEITE_CURTO.test(dele))
+    else if (RE_OFERTA_ARQ.test(nos) && RE_ACEITE_CURTO.test(dele))
       ult.content[0].text += '\n\n(sistema, regra ARQUIVO OFERECIDO É ARQUIVO ENVIADO) Ele disse sim ao que você ofereceu mandar (planta, projeto, fotos ou vídeo). Mande AGORA esse arquivo com enviar_arquivo, do imóvel desta conversa, e só depois faça UMA pergunta do próximo passo. Não troque o envio por outra pergunta e não diga que mandou sem chamar a ferramenta.'; } catch (e) { } }
   for (const im of imagens.slice(-3)) ult.content.unshift({ type: 'image', source: { type: 'base64', media_type: im.mime, data: im.data } });
   return msgs;
@@ -3245,7 +3247,7 @@ async function responder(f) {
     global.__chegou.set(f.jid, Date.now());
     const nmC = primeiroNomeBonito(nomeDoCrm(f.jid) || '');   // só o nome do card; o nome do WhatsApp pode ser apelido
     try { await enviarTexto(DONO + '@s.whatsapp.net', `🔔 CLIENTE CHEGOU NO ESCRITÓRIO: ${nmC || String(f.nome || 'cliente').slice(0, 40)}${f.telefone ? ' (' + formatoBR(f.telefone) + ')' : ''} avisou agora que está na porta para a visita.`, 'aviso'); } catch (e) { log('aviso de chegada: falhou', e.message); }
-    if (podeResponder(f.jid, f.telefone)) { const saiC = await enviarSaida(f.jid, `Que bom que chegou${nmC ? ', ' + nmC : ''}! Tu tá no lugar certo, Rua Dona Francisca, 1222. Já vou te receber ✅`, 'ia', f.extra); if (saiC.length) anotarResposta(f.jid, saiC.join('\n'), iniResp); }
+    if (podeResponder(f.jid, f.telefone)) { const saiC = await enviarSaida(f.jid, `Que bom${nmC ? ', ' + nmC : ''}! Tu tá no lugar certo, Rua Dona Francisca, 1222. Já vou te receber ✅`, 'ia', f.extra); if (saiC.length) anotarResposta(f.jid, saiC.join('\n'), iniResp); }
     log('cliente chegou no escritório: resposta fixa e aviso ao Djhonata', f.telefone || f.jid); return;
   }
   const system = sistema(ctx);
