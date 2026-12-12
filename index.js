@@ -736,14 +736,14 @@ function buscarImoveisTxt(e) {
   for (const p of pastasImoveis()) {
     try {
       const d = dadosDaFicha(p); if (!d.preco) continue;
-      const ft = lerTexto(path.join(p, 'ficha.md')), t = nz(d.tipo + ' ' + ((/🏡\s*([^\n]+)/u.exec(ft) || [])[1] || ''));
+      const ft = lerTexto(path.join(p, 'ficha.md')), t = nz(d.tipo) || nz((/🏡\s*([^\n]+)/u.exec(ft) || [])[1] || '');   // o tipo da ficha manda; a linha 🏡 só entra quando a ficha não diz o tipo
       const bairro = (((/ - ([^(]+?)\s*\(ref/i.exec(p) || [])[1] || (/-\s*Bairro:\s*([^\n]+)/i.exec(ft) || [])[1] || '').split(' - ').pop() || '').trim(), bn = nz(bairro);
-      const apto = /apart|apto/.test(t), gem = /gemin/.test(t), sobrado = /sobrado/.test(t), terreo = /terre/.test(t), sozinha = !apto && !gem && !d.terreno && /casa/.test(t);
+      const ehTerreno = !!d.terreno && !/casa|sobrado|gemin|apart|apto/.test(t), apto = /apart|\bapto\b/.test(t), sozinha = /sozinha|isolada/.test(t) || (!apto && !ehTerreno && !/gemin|sobrado/.test(t) && /\bcasa\b/.test(t)), gem = !sozinha && !apto && /gemin|sobrado/.test(t), sobrado = /sobrado/.test(t), terreo = /terre/.test(t) || (sozinha && !sobrado);
       const q = Number((/\b(\d)\s*(?:quartos|dormit[óo]rios|su[íi]tes)\b/i.exec(ft) || [])[1]) || 0;
-      todos.push({ p, d, bairro, bn, apto, gem, sobrado, terreo, sozinha, q, zona: Object.keys(ZONAS_BIA).find(z => ZONAS_BIA[z].includes(bn)) || '', fora: foraDeJoinville(p) });
+      todos.push({ p, d, bairro, bn, apto, gem, sobrado, terreo, sozinha, ehTerreno, q, zona: Object.keys(ZONAS_BIA).find(z => ZONAS_BIA[z].includes(bn)) || '', fora: foraDeJoinville(p) });
     } catch (err) { }
   }
-  const bateTipo = (x) => !tp ? !x.d.terreno : /terreno|lote/.test(tp) ? !!x.d.terreno : /apart|apto/.test(tp) ? x.apto : /sozinha|isolada|sem gemin|nao gemin|terreno proprio|individual/.test(tp) ? x.sozinha : /terre|planta baixa|sem escada/.test(tp) ? (x.terreo && !x.apto) || (x.sozinha && !x.sobrado) : /sobrado/.test(tp) ? x.sobrado : /gemin/.test(tp) ? x.gem : /casa/.test(tp) ? !x.apto && !x.d.terreno : true;
+  const bateTipo = (x) => !tp ? !x.ehTerreno : /terreno|lote/.test(tp) ? x.ehTerreno : /apart|apto/.test(tp) ? x.apto : /sozinha|isolada|sem gemin|nao gemin|terreno proprio|individual/.test(tp) ? x.sozinha : /terre|planta baixa|sem escada/.test(tp) ? (x.terreo && !x.apto) || (x.sozinha && !x.sobrado) : /sobrado/.test(tp) ? x.sobrado : /gemin/.test(tp) ? x.gem : /casa/.test(tp) ? !x.apto && !x.ehTerreno : true;
   const bateResto = (x) => (!pmax || x.d.preco <= pmax * 1.02) && (!qmin || !x.q || x.q >= qmin) && (!soPronto || x.d.pronto);
   const noLugar = (x) => (!ba || (x.bn && (x.bn.includes(ba) || ba.includes(x.bn)))) && (!zn || x.zona === zn);
   const linha = (x) => { let ent = 0; try { const r = simularFluxo({ imovel: x.p }); if (r && !r.erro) ent = Number(r.entrada) || 0; } catch (err) { }
