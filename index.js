@@ -386,6 +386,7 @@ const FERRAMENTAS = [
   { name: 'agendar_retorno', description: 'Marca para VOCÊ chamar o cliente de volta num dia e horário combinados. Use quando o cliente disser que fala depois e der uma hora ou um dia (ex.: "falo contigo depois das 14h30", "me chama amanhã cedo", "só consigo à noite"). Use TAMBÉM quando ele disser que vai conversar com a esposa, o marido, o namorado ou a família, ou que vai pensar e te retorna, sem dar hora: aí é VOCÊ que propõe o retorno ("Te chamo amanhã no fim da tarde pra saber o que ela achou, pode ser?") e marca na mesma hora para esse dia e horário (amanhã às 17:00; se amanhã for domingo, segunda às 10:00), sem esperar ele confirmar. quando = AAAA-MM-DD HH:MM no horário de Joinville (se ele disse "depois das 14h30", use 14:40; "amanhã cedo" = 09:00; "à noite" = 19:00). assunto = uma linha com o que ficou combinado e de onde retomar (ex.: "ver opções perto do Jardim Paraíso"). Depois de marcar, responda ao cliente em uma linha que você chama nessa hora (ex.: "Combinado, te chamo às 14h40"). Não use para visita ao escritório (isso é agenda_visita).', input_schema: { type: 'object', properties: { quando: { type: 'string' }, assunto: { type: 'string' } }, required: ['quando'] } },
   { name: 'distancia', description: 'Tempo de carro e distância entre um imóvel do catálogo e um lugar de Joinville que o cliente citou (trabalho, escola, casa atual, outro bairro). Use SEMPRE antes de dizer que um imóvel fica perto ou longe de algum lugar. imovel = ref (ex.: "913") ou parte do nome da rua/residencial. lugar = o nome do lugar ou do bairro, como o cliente falou (ex.: "Hospital Regional", "Tupy", "Aventureiro").', input_schema: { type: 'object', properties: { imovel: { type: 'string' }, lugar: { type: 'string' } }, required: ['imovel', 'lugar'] } },
   { name: 'imoveis_perto', description: 'Lista os imóveis do catálogo mais próximos de um lugar de Joinville, com o tempo de carro de cada um. Use quando o cliente disser onde trabalha, estuda ou mora, para oferecer o que fica mais perto dali. lugar = o nome do lugar ou do bairro, como ele falou.', input_schema: { type: 'object', properties: { lugar: { type: 'string' } }, required: ['lugar'] } },
+  { name: 'buscar_imoveis', description: 'Procura no catálogo de HOJE os imóveis que batem com o que o cliente pediu e devolve a lista certa (nome, ref, bairro, tipo, quartos, preço, entrega e entrada). Use SEMPRE antes de dizer que não tem, que é o único ou que só tem um, e quando o cliente pedir um tipo (casa sozinha no terreno, geminado térreo, sobrado, apartamento), um bairro, uma zona ou um valor máximo. Todos os campos são opcionais: tipo = "casa sozinha", "geminado", "terreo", "sobrado" ou "apartamento"; bairro = nome do bairro; zona = "norte", "sul" ou "leste"; precoMax = valor máximo do imóvel em reais; quartos = mínimo de quartos; pronto = true para só os prontos para morar.', input_schema: { type: 'object', properties: { tipo: { type: 'string' }, bairro: { type: 'string' }, zona: { type: 'string' }, precoMax: { type: 'number' }, quartos: { type: 'number' }, pronto: { type: 'boolean' } } } },
   { name: 'fipe_veiculo', description: 'Consulta a tabela FIPE de um carro ou moto que o cliente quer dar na entrada e já devolve os 80% que a Euro considera para abater a entrada. Use SEMPRE que o cliente falar em dar carro ou moto no negócio e não disser quanto vale (ou para conferir o valor que ele disse), em vez de dizer que o Djhonata confirma. Mande tipo = "carro" ou "moto", marca (você sabe pela conversa ou pelo modelo: Cerato é Kia, Onix é Chevrolet, Gol é VW, CG é Honda), modelo (pode ter a versão: "cerato 1.6 automático", "onix lt 1.0") e ano = ano MODELO com 4 dígitos. Se o cliente não disse o ano, pergunte antes de consultar.', input_schema: { type: 'object', properties: { tipo: { type: 'string' }, marca: { type: 'string' }, modelo: { type: 'string' }, ano: { type: 'string' } }, required: ['marca', 'modelo'] } },
 ];
 // Só quando quem escreve é o Djhonata (WhatsApp pessoal, modo teste desligado): seção 13 do AGENTS.md
@@ -689,8 +690,76 @@ function textoRecenteCliente(jid) {   // o que o cliente mandou desde a última 
 // Projeto ou planta do imóvel (pedido do Djhonata, 13/11/2026): quando o cliente pede a planta, o projeto vai. Arquivo de projeto = PDF da pasta, ou imagem com "projeto" ou "planta" no nome.
 const EH_PROJETO = /\.pdf$|(projeto|planta)[^\\/]*\.(jpe?g|png|webp)$/i;
 function projetosDaPasta(p) { try { return fs.readdirSync(path.join(CATALOGO, p)).filter(f => EH_PROJETO.test(f)).map(f => `${p}/${f}`); } catch (e) { return []; } }
-function clientePediuProjeto(jid) { return /\b(plantas?|projetos?|pdf|layout)\b/i.test(textoRecenteCliente(jid)); }
-function clientePediuFotos(jid) { return /\b(fotos?|imagens?)\b/i.test(textoRecenteCliente(jid)); }
+// 12/12/2026 (check-up do Djhonata, caso Rosane): "Quer ver a planta dele?" -> "SIM" não contava como pedido: o projeto era barrado e a resposta virava outra pergunta.
+// Agora o sim curto a uma oferta nossa de planta, projeto ou fotos vale como pedido.
+const RE_ACEITE_CURTO = /^(?:(?:s+i+m+|ss+|s|sim[,!. ]+(?:por favor|quero|pode|manda|claro)|quero(?: sim| ver)?|pode(?: ser| sim| mandar| enviar)?|manda(?: sim| a[ií])?|mande|envia|claro|bora|ok|okay|isso|por favor|gostaria|aham|uhum|com certeza)[\s!.,🙏👍🏻🏼🏽😊✅]*|[👍👌✅][\s👍👌✅🏻🏼🏽]*)$/iu;
+function aceitouOfertaDe(jid, re) {
+  try { const dele = String(textoRecenteCliente(jid) || '').trim(); if (!dele || !RE_ACEITE_CURTO.test(dele)) return false;
+    const h = lerConv(jid); let i = h.length - 1; while (i >= 0 && h[i].role === 'user') i--;
+    const nos = i >= 0 ? String(h[i].texto || '').slice(-500) : ''; return re.test(nos) && /\?/.test(nos); } catch (e) { return false; }
+}
+function clientePediuProjeto(jid) { return /\b(plantas?|projetos?|pdf|layout)\b/i.test(textoRecenteCliente(jid)) || aceitouOfertaDe(jid, /\b(plantas?|projetos?)\b/i); }
+function clientePediuFotos(jid) { return /\b(fotos?|imagens?)\b/i.test(textoRecenteCliente(jid)) || aceitouOfertaDe(jid, /\b(fotos?|imagens?)\b/i); }
+// 12/12/2026 (check-up do Djhonata, caso Daniel): a IA às vezes ESCREVE a ferramenta em vez de chamar ("[enviar_arquivo: pasta/video-whatsapp.mp4 com a legenda da ficha]")
+// e o cliente recebia o comando como texto, sem o vídeo. comandosEscritos tira o trecho do texto e devolve os caminhos, para o servidor mandar de verdade.
+function comandosEscritos(t) {
+  const lista = [];
+  const texto = String(t || '').replace(/(?<!\[)\[\s*(?:enviar_arquivo|enviar arquivo|enviei|arquivo enviado)\s*[:=]?\s*([^\[\]\n]{3,500})\](?!\])/gi, (m, corpo) => {
+    const c = String(corpo).replace(/^["'“”`\s]+/, ''), mx = /^(.*?\.(?:mp4|mov|jpe?g|png|webp|pdf))(?=$|[\s"'“”`,;)])/i.exec(c);
+    if (mx) lista.push(mx[1].trim());
+    return '';
+  }).replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  return { lista, texto };
+}
+function legendaDaOferta(cam) {   // descrição pronta da ficha, para o vídeo da oferta que sairia sem legenda
+  try { const p = pastaDoCaminho(cam); if (!p || !EXT_VID.test(String(cam).split('?')[0])) return '';
+    const f = lerTexto(path.join(p, 'ficha.md')).replace(/\r/g, ''); return ((/## Descrição pronta para o WhatsApp[^\n]*\n([\s\S]*?)(?=\n## |$)/.exec(f) || [])[1] || '').trim().slice(0, 1000); } catch (e) { return ''; }
+}
+// 12/12/2026 (check-up do Djhonata, caso Jayne): cliente com visita marcada avisa que chegou ("já estou aqui, posso entrar?"). A resposta é a fixa da regra
+// CLIENTE CHEGOU NO ESCRITÓRIO e o Djhonata é avisado na hora, sem passar pela IA (ela respondeu em áudio "já estou te esperando aqui").
+const RE_CHEGUEI = /\b(?:cheguei|chegamos|(?:estou|tou|to|estamos|tamos) (?:ja )?(?:aqui|na frente|na porta|no escritorio|la fora|na recepcao)|posso entrar(?! em contato)|podemos entrar(?! em contato))\b/;
+function clienteChegou(jid) {
+  try { const v = (estado.visitas || {})[jid]; if (!v || !v.q) return false; const T = quandoMs(v.q); if (!T || Math.abs(Date.now() - T) > 2 * 3600e3) return false;
+    global.__chegou = global.__chegou || new Map(); if (Date.now() - (global.__chegou.get(jid) || 0) < 30 * 60e3) return false;
+    const dele = semAcento(String(textoRecenteCliente(jid) || '')).toLowerCase(); if (/\b(?:nao|ainda|quase|daqui|em \d+ ?min|minutos|atras|atrasad\w*|vou chegar|chego|chegando|saindo|a caminho|transito)\b/.test(dele)) return false;
+    return RE_CHEGUEI.test(dele); } catch (e) { return false; }
+}
+// 12/12/2026 (check-up do Djhonata: "na zona sul eu não tenho", "é a única que tenho", "no Itaum não tenho geminado"): antes de negar estoque, a busca no catálogo de hoje é obrigatória.
+const RE_SEM_ESTOQUE = /\bn[ãa]o (?:tenho|temos)\b(?! (?:a conta|o valor|a informa|essa informa|como|certeza|acesso|o projeto|a planta|as? fotos?|o v[íi]deo|esse dado|a metragem|a medida|os? dados?))[^.!?\n]{0,70}\b(?:im[óo]ve(?:l|is)|casas?|geminad[oa]s?|apartamentos?|aptos?|sobrados?|op[çc][ãa]o|op[çc][õo]es|nada|nenhuma?|terrenos?|unidades?)\b|\b(?:im[óo]ve(?:l|is)|casas?|geminad[oa]s?|apartamentos?|sobrados?|terrenos?|faixa)\b[^.!?\n]{0,70}\b(?:eu )?n[ãa]o (?:tenho|temos|vendo|trabalho)\b(?! (?:a conta|o valor|a informa|essa informa|como|certeza|acesso|o projeto|a planta|as? fotos?|o v[íi]deo|esse dado|a metragem|a medida|os? dados?))|(?<!\p{L})[úu]nic[ao]s?(?!\p{L})[^.!?\n]{0,40}\b(?:que (?:eu )?(?:tenho|temos)|dispon[íi]ve(?:l|is))\b|\bs[óo] (?:tenho|temos) (?:ess[ae]|est[ae]|um|uma)\b/iu;
+const AVISO_INV = '(sistema) O texto que você escreveu agora NÃO foi enviado ao cliente, porque nele você diz que não tem, que é o único ou que só tem um, sem ter consultado o catálogo de hoje. Chame agora buscar_imoveis com o que o cliente pediu (tipo, bairro ou zona, valor, quartos) e escreva a resposta de novo pelo resultado: ofereça UM dos imóveis que vierem; só diga que não tem se a busca vier vazia, e nunca diga "é o único" se vier mais de um. Não comente esta correção com o cliente.';
+const ZONAS_BIA = { norte: ['america', 'anita garibaldi', 'atiradores', 'bom retiro', 'centro', 'costa e silva', 'dona francisca', 'gloria', 'marinas', 'pirabeiraba', 'rio bonito', 'saguacu', 'santo antonio', 'vale verde', 'vila nova', 'zona industrial norte'], sul: ['adhemar garcia', 'ademar garcia', 'boehmerwald', 'bucarein', 'fatima', 'floresta', 'guanabara', 'itaum', 'itinga', 'jarivatuba', 'joao costa', 'morro do meio', 'nova brasilia', 'paranaguamirim', 'parque guarani', 'petropolis', 'profipo', 'santa catarina', 'sao marcos', 'ulysses guimaraes'], leste: ['aventureiro', 'boa vista', 'comasa', 'espinheiros', 'iririu', 'jardim iririu', 'jardim paraiso', 'jardim sofia', 'vila cubatao', 'zona industrial tupy'] };
+function buscarImoveisTxt(e) {
+  e = e || {};
+  const nz = (s) => semAcento(String(s || '')).toLowerCase().replace(/\s+/g, ' ').trim();
+  const tp = nz(e.tipo), ba = nz(e.bairro), zn = (/norte|sul|leste/.exec(nz(e.zona)) || [])[0] || '', pmax = Number(e.precoMax) || 0, qmin = Number(e.quartos) || 0, soPronto = e.pronto === true || /^(sim|true|pronto)/.test(nz(e.pronto));
+  const todos = [];
+  for (const p of pastasImoveis()) {
+    try {
+      const d = dadosDaFicha(p); if (!d.preco) continue;
+      const ft = lerTexto(path.join(p, 'ficha.md')), t = nz(d.tipo + ' ' + ((/🏡\s*([^\n]+)/u.exec(ft) || [])[1] || ''));
+      const bairro = (((/ - ([^(]+?)\s*\(ref/i.exec(p) || [])[1] || (/-\s*Bairro:\s*([^\n]+)/i.exec(ft) || [])[1] || '').split(' - ').pop() || '').trim(), bn = nz(bairro);
+      const apto = /apart|apto/.test(t), gem = /gemin/.test(t), sobrado = /sobrado/.test(t), terreo = /terre/.test(t), sozinha = !apto && !gem && !d.terreno && /casa/.test(t);
+      const q = Number((/\b(\d)\s*(?:quartos|dormit[óo]rios|su[íi]tes)\b/i.exec(ft) || [])[1]) || 0;
+      todos.push({ p, d, bairro, bn, apto, gem, sobrado, terreo, sozinha, q, zona: Object.keys(ZONAS_BIA).find(z => ZONAS_BIA[z].includes(bn)) || '', fora: foraDeJoinville(p) });
+    } catch (err) { }
+  }
+  const bateTipo = (x) => !tp ? !x.d.terreno : /terreno|lote/.test(tp) ? !!x.d.terreno : /apart|apto/.test(tp) ? x.apto : /sozinha|isolada|sem gemin|nao gemin|terreno proprio|individual/.test(tp) ? x.sozinha : /terre|planta baixa|sem escada/.test(tp) ? (x.terreo && !x.apto) || (x.sozinha && !x.sobrado) : /sobrado/.test(tp) ? x.sobrado : /gemin/.test(tp) ? x.gem : /casa/.test(tp) ? !x.apto && !x.d.terreno : true;
+  const bateResto = (x) => (!pmax || x.d.preco <= pmax * 1.02) && (!qmin || !x.q || x.q >= qmin) && (!soPronto || x.d.pronto);
+  const noLugar = (x) => (!ba || (x.bn && (x.bn.includes(ba) || ba.includes(x.bn)))) && (!zn || x.zona === zn);
+  const linha = (x) => { let ent = 0; try { const r = simularFluxo({ imovel: x.p }); if (r && !r.erro) ent = Number(r.entrada) || 0; } catch (err) { }
+    const rf = geoRef(x.p);
+    return `- ${x.d.nome}${rf ? ' (ref ' + rf + ')' : ''} · ${x.bairro || 'bairro na ficha'}${x.zona ? ' (zona ' + x.zona + ')' : x.fora ? ' (fora de Joinville)' : ''} · ${x.d.tipo || 'tipo na ficha'}${x.q ? ' · ' + x.q + ' quartos' : ''} · ${brl(x.d.preco)} · ${x.d.pronto ? 'pronto para morar' : x.d.entrega ? 'entrega ' + String(x.d.entrega.mes).padStart(2, '0') + '/' + x.d.entrega.ano : 'entrega na ficha'}${ent ? ' · entrada ' + brl(ent) : ''}`; };
+  const ord = (a, b) => a.d.preco - b.d.preco;
+  const doTipo = todos.filter(x => bateTipo(x) && bateResto(x)), aqui = doTipo.filter(noLugar).sort(ord), fora = doTipo.filter(x => !noLugar(x)).sort(ord);
+  const pedido = [tp && 'tipo ' + tp, ba && 'bairro ' + ba, zn && 'zona ' + zn, pmax && 'até ' + brl(pmax), qmin && qmin + ' quartos ou mais', soPronto && 'pronto'].filter(Boolean).join(', ') || 'todos';
+  let s = `BUSCA NO CATÁLOGO DE HOJE (${pedido}): ${aqui.length} imóvel(is) batem.`;
+  if (aqui.length) s += '\n' + aqui.slice(0, 12).map(linha).join('\n') + (aqui.length > 12 ? `\n(e mais ${aqui.length - 12}, mais caros)` : '');
+  if ((ba || zn) && aqui.length < 3 && fora.length) s += `\nFORA DO LUGAR PEDIDO, mesmo tipo e valor (${fora.length} no total; os mais baratos):\n` + fora.slice(0, 5).map(linha).join('\n');
+  if (!aqui.length && !fora.length) { const perto = todos.filter(x => bateTipo(x)).sort(ord).slice(0, 4); s += perto.length ? '\nNada com esse valor, quartos ou prazo. Do mesmo tipo, os mais baratos são:\n' + perto.map(linha).join('\n') : '\nNão há imóvel desse tipo no catálogo hoje.'; }
+  return s + '\nResponda pelo resultado acima: ofereça UM (o que mais combina com o que o cliente pediu), com a oferta normal dele. Só diga que não tem se a lista veio vazia, e nunca diga "é o único" se a lista tem mais de um.';
+}
+// 12/12/2026: primeiro nome com a inicial maiúscula e os acentos (primeiroNome devolve tudo minúsculo e sem acento, e saía "Oi, jayne!")
+function primeiroNomeBonito(s) { const n = String(s || '').replace(/[^\p{L} ]/gu, ' ').trim().split(/\s+/)[0] || ''; return n.length >= 2 ? n.charAt(0).toUpperCase() + n.slice(1).toLowerCase() : ''; }
 
 // ---------- geografia de Joinville (pedido do Djhonata, 12/11/2026): bairros vizinhos, tempo de carro e o que tem perto de cada imóvel ----------
 // Limites dos bairros: OpenStreetMap. Tempo de carro: OSRM, sem trânsito, com 25% de folga. "Perto" = bairros que fazem divisa ou até 10 minutos de carro.
@@ -881,6 +950,7 @@ async function executar(nome, entrada, ctx) {
       return `${d.nome} (${g.bairro || 'Joinville'}) até ${l.nome}${l.bairro && !l.ehBairro && !l.aprox ? ' (' + l.bairro + ')' : ''}: uns ${t.min} min de carro${t.km ? ', ' + String(t.km).replace('.', ',') + ' km' : ''}, fora do horário de pico${t.estimado || g.aprox || l.aprox ? ' (estimativa pelo bairro, sem o endereço exato)' : ''}. `
         + (perto ? `PODE dizer que é perto${divisa && ib !== il ? ' (os bairros fazem divisa)' : ''}, falando o tempo.` : `NÃO é perto: não use "perto", "pertinho" nem "na região". Diga o tempo real ("fica a uns ${t.min} minutos de carro") e, se fizer sentido para o cliente, veja com imoveis_perto o que existe mais próximo desse lugar.`);
     }
+    if (nome === 'buscar_imoveis') { ctx.buscouImoveis = true; try { return buscarImoveisTxt(entrada); } catch (e) { log('buscar_imoveis: falhou', e.message); return 'Não consegui consultar o catálogo agora: use a lista do CATALOGO.md das instruções.'; } }   // 12/12/2026 (check-up do Djhonata)
     if (nome === 'imoveis_perto') {
       let l = null; try { l = await geoLugar(entrada.lugar || ''); } catch (e) { log('geo', e.message); return 'Não consegui consultar o mapa agora. Pergunte o bairro do lugar e ofereça os imóveis desse bairro e dos bairros que aparecem com ele na tabela BAIRROS PERTO.'; }
       if (!l) return `Não achei "${entrada.lugar}" no mapa de Joinville. Pergunte ao cliente em qual bairro fica e use a tabela BAIRROS PERTO.`;
@@ -2176,7 +2246,7 @@ async function revisarSaida(f, t) {
     // 27/11/2026 (parte técnica: "abertura do anúncio sem Oi e sem nome"): quando o vídeo do anúncio sai primeiro, a primeira fala às vezes começa
     // direto em "Aqui é o Djhonata". Na primeira mensagem de texto da conversa, o servidor põe o "Oi, Nome! Tudo bem?" (nome só se o CRM tiver).
     try { if (!f.rotina && f.jid && /^\s*(?:desculpa a demora[^\n]{0,12}?\s*)?aqui é o djhonata/i.test(t) && !lerEsp(f.jid).some(m => ['ia', 'voce', 'celular'].includes(m.autor) && (!m.tipo || m.tipo === 'text'))) {
-      const nm = primeiroNome(nomeDoCrm(f.jid) || ''); t = t.replace(/^\s*/, 'Oi' + (nm ? ', ' + nm : '') + '! Tudo bem? '); } } catch (e) { }
+      const nm = primeiroNomeBonito(nomeDoCrm(f.jid) || ''); t = t.replace(/^\s*/, 'Oi' + (nm ? ', ' + nm : '') + '! Tudo bem? '); } } catch (e) { }
     // Mensagem em dobro (16/11/2026): a mesma resposta, ou quase, que já saiu para este cliente nos últimos 4 minutos não sai de novo.
     try { const pal = (x) => new Set(semAcento(String(x)).replace(/\[\[tts:|\]\]/g, ' ').split(/[^a-z0-9]+/).filter(w => w.length >= 4));
       const A = pal(t); const ultCli = (lerEsp(f.jid).filter(x => x.autor === 'cliente').pop() || {}).ts || 0;   // 27/11/2026 (caso Frank): se o cliente escreveu depois, a resposta não é segurada (ficar sem resposta é pior)
@@ -2999,7 +3069,10 @@ function montarMensagens(jid, imagens, rotina) {
   // 05/12/2026 (Djhonata): "sim" à conta oferecida -> o caminho da conta vem do programa, não de mais uma regra de reforço
   if (!rotina && msgs.length >= 2) { try { const nos = String(msgs[msgs.length - 2].content[0].text || '').slice(-600), dele = String(ult.content[0].text || '').trim();
     if (/(conta|entrada|parcela|simula)/i.test(nos) && /(quer|posso|te mostr|te mand|mont)/i.test(nos) && /^(s+i*m+|ss+|quero|quero sim|pode|pode ser|pode mandar|manda|claro|bora|ok|isso|por favor|sim,? por favor|sim,? quero|gostaria)[\s!.,🙏👍🏻🏼🏽😊]*$/i.test(dele))
-      ult.content[0].text += '\n\n(sistema, regra CONTA PROMETIDA É CONTA ENVIADA) Ele disse sim à conta que você ofereceu. Siga agora O CAMINHO DA CONTA: chame simular_fluxo do imóvel; se ele já disse quanto tem, mande o bloco; se não disse, diga a entrada em reais e pergunte quanto ele consegue. Não troque por vídeo, convite ou "pessoalmente", e não diga que a conta fecha sem o bloco.'; } catch (e) { } }
+      ult.content[0].text += '\n\n(sistema, regra CONTA PROMETIDA É CONTA ENVIADA) Ele disse sim à conta que você ofereceu. Siga agora O CAMINHO DA CONTA: chame simular_fluxo do imóvel; se ele já disse quanto tem, mande o bloco; se não disse, diga a entrada em reais e pergunte quanto ele consegue. Não troque por vídeo, convite ou "pessoalmente", e não diga que a conta fecha sem o bloco.';
+    // 12/12/2026 (check-up do Djhonata, caso Rosane): "sim" à planta, às fotos ou ao vídeo que você ofereceu -> o arquivo sai agora
+    else if (/\b(plantas?|projetos?|fotos?|v[íi]deo)\b/i.test(nos) && /\?/.test(nos) && /(quer|posso|te mostr|te mand|mando|te envi|envio)/i.test(nos) && RE_ACEITE_CURTO.test(dele))
+      ult.content[0].text += '\n\n(sistema, regra ARQUIVO OFERECIDO É ARQUIVO ENVIADO) Ele disse sim ao que você ofereceu mandar (planta, projeto, fotos ou vídeo). Mande AGORA esse arquivo com enviar_arquivo, do imóvel desta conversa, e só depois faça UMA pergunta do próximo passo. Não troque o envio por outra pergunta e não diga que mandou sem chamar a ferramenta.'; } catch (e) { } }
   for (const im of imagens.slice(-3)) ult.content.unshift({ type: 'image', source: { type: 'base64', media_type: im.mime, data: im.data } });
   return msgs;
 }
@@ -3164,13 +3237,21 @@ const generoDoDono = (t) => String(t || '').replace(/\b([Oo])brigada\b/g, '$1bri
 async function responder(f) {
   const iniResp = Date.now();   // 27/11/2026 (caso Maia): cliente que escreve enquanto ela pensa recebe uma resposta só, lendo tudo
   const ctx = { jid: f.jid, telefone: f.telefone, nome: f.nome, dono: f.dono, notas: [], audioAgora: !!f.audio, rotina: (f.extra && f.extra.rotina) || '' };
+  // 12/12/2026 (check-up do Djhonata, caso Jayne): cliente com visita marcada avisou que chegou. Resposta fixa da regra CLIENTE CHEGOU NO ESCRITÓRIO e aviso ao Djhonata na hora, sem passar pela IA.
+  if (!f.dono && !f.rotina && clienteChegou(f.jid)) {
+    global.__chegou.set(f.jid, Date.now());
+    const nmC = primeiroNomeBonito(nomeDoCrm(f.jid) || '');   // só o nome do card; o nome do WhatsApp pode ser apelido
+    try { await enviarTexto(DONO + '@s.whatsapp.net', `🔔 CLIENTE CHEGOU NO ESCRITÓRIO: ${nmC || String(f.nome || 'cliente').slice(0, 40)}${f.telefone ? ' (' + formatoBR(f.telefone) + ')' : ''} avisou agora que está na porta para a visita.`, 'aviso'); } catch (e) { log('aviso de chegada: falhou', e.message); }
+    if (podeResponder(f.jid, f.telefone)) { const saiC = await enviarSaida(f.jid, `Que bom que chegou${nmC ? ', ' + nmC : ''}! Tu tá no lugar certo, Rua Dona Francisca, 1222. Já vou te receber ✅`, 'ia', f.extra); if (saiC.length) anotarResposta(f.jid, saiC.join('\n'), iniResp); }
+    log('cliente chegou no escritório: resposta fixa e aviso ao Djhonata', f.telefone || f.jid); return;
+  }
   const system = sistema(ctx);
   const tIniResp = Date.now();   // o que o cliente mandar depois disto chegou no meio da resposta
   const messages = montarMensagens(f.jid, f.imagens, f.rotina);
   const ferramentas = f.dono && !(estado.teste && estado.teste.ativo) ? [...FERRAMENTAS, FERRAMENTA_DONO, FERRAMENTA_PEDIDO] : FERRAMENTAS;
   if (!f.rotina) { try { await sock.sendPresenceUpdate('composing', f.jid); } catch (e) { } }
   const saida = [], textosIA = [], paradas = [];
-  let usouFerramenta = false, cutucou = 0, corrigiuId = 0;
+  let usouFerramenta = false, cutucou = 0, corrigiuId = 0, corrigiuInv = 0;
   try {
   for (let volta = 0; volta < 9; volta++) {
     if (volta === 0) registrarUsoConversa(f.jid, null, f.nome);
@@ -3191,11 +3272,17 @@ async function responder(f) {
     // fala do Djhonata em terceira pessoa: segura o texto desta resposta inteira e pede em primeira pessoa (as ferramentas rodam normalmente)
     const segura3p = !f.dono && !corrigiuId && (resp.content || []).some(b => b.type === 'text' && falaEmTerceira(b.text));
     if (segura3p) { corrigiuId = 1; log('identidade: resposta falava do Djhonata em terceira pessoa; pedindo em primeira pessoa', f.telefone || f.jid); }
+    // 12/12/2026 (check-up do Djhonata): antes de dizer que não tem, que é o único ou que só tem um, a busca no catálogo de hoje (buscar_imoveis) é obrigatória
+    const seguraInv = !segura3p && !f.dono && !f.rotina && !corrigiuInv && !ctx.buscouImoveis && !saida.length && (resp.content || []).some(b => b.type === 'text' && RE_SEM_ESTOQUE.test(b.text));
+    if (seguraInv) { corrigiuInv = 1; log('estoque: disse que não tem (ou que é o único) sem buscar; pedindo a busca no catálogo', f.telefone || f.jid); }
     for (const bloco of resp.content || []) {
       if (bloco.type === 'text') {
-        const t = bloco.text.trim(); if (t) textosIA.push(t.slice(0, 200));
+        let t = bloco.text.trim();
+        // 12/12/2026 (check-up do Djhonata, caso Daniel): comando escrito no texto ("[enviar_arquivo: pasta/video.mp4 ...]") vira envio de verdade e sai do texto
+        if (!f.dono) { try { const cmds = comandosEscritos(t); if (cmds.lista.length || cmds.texto !== t) { t = cmds.texto; for (const cam of cmds.lista.slice(0, 2)) { const rA = await executar('enviar_arquivo', { caminho: cam, legenda: legendaDaOferta(cam) }, ctx); if (ctx.notas.length) saida.push(ctx.notas.pop()); log('comando escrito virou envio de verdade', f.telefone || f.jid, cam.slice(0, 90), String(rA).slice(0, 80)); } } } catch (e) { log('comando escrito: falhou', e.message); } }
+        if (t) textosIA.push(t.slice(0, 200));
         if (!t || /^NO_REPLY\b/.test(t) || /^nada a fazer\W*$/i.test(t)) continue;
-        if (segura3p) continue;
+        if (segura3p || seguraInv) continue;
         // o Djhonata pode ter desligado a assistente nessa conversa enquanto ela pensava
         if (!f.dono && !podeResponder(f.jid, f.telefone) && !ctx.autoTrava) { log('resposta descartada (pausada no meio)', f.jid); return; }   // 02/12/2026: pedido do Djhonata no chat dele nunca é descartado
         // começou a digitar enquanto ela pensava: segura a resposta (uma vez) e responde quando ele terminar
@@ -3212,8 +3299,9 @@ async function responder(f) {
       }
     }
     // usou ferramenta: devolve o resultado sempre (mesmo quando ela marca "end_turn"; sem isso a IA dá erro 400)
-    if (resultados.length) { if (segura3p) resultados.push({ type: 'text', text: AVISO_3P }); messages.push({ role: 'user', content: resultados }); continue; }
+    if (resultados.length) { if (segura3p) resultados.push({ type: 'text', text: AVISO_3P }); if (seguraInv) resultados.push({ type: 'text', text: AVISO_INV }); messages.push({ role: 'user', content: resultados }); continue; }
     if (segura3p) { messages.push({ role: 'user', content: [{ type: 'text', text: AVISO_3P }] }); continue; }
+    if (seguraInv) { messages.push({ role: 'user', content: [{ type: 'text', text: AVISO_INV }] }); continue; }
     // terminou sem falar nada com o cliente (resposta vazia, ou só usou ferramenta): pede a resposta.
     // 1ª vez: como ele prefere (áudio, se mandou ou pediu); 2ª vez: em texto, para o cliente nunca ficar sem resposta.
     const disseNoReply = textosIA.some(t => /^NO_REPLY\b/.test(t) || /^nada a fazer\W*$/i.test(t));
@@ -3931,6 +4019,10 @@ function fuConfereFicha(msg, pasta, t8) {
   if (/\bpront[oa]s?\b(?!\s+(?:em|ate|no|na|para|pra)\b)/.test(sm) && z.obra && !fz.pronto) return 'o texto diz "pronto", mas ' + nm + ' entrega em ' + String(fz.entrega.mes).padStart(2, '0') + '/' + fz.entrega.ano + ': escreva igual à ficha';
   if (/\bterre[oa]s?\b/.test(sm) && /sobrado/.test(tipoF)) return 'o texto diz térreo, mas ' + nm + ' é sobrado: escreva igual à ficha';
   if (/\bsobrados?\b/.test(sm) && /terreo/.test(tipoF)) return 'o texto diz sobrado, mas ' + nm + ' é térreo: escreva igual à ficha';
+  // 12/12/2026 (fila técnica, caso Mara / Rio Negro: o áudio disse "julho de 2027" e a ficha diz 09/2027): o mês de entrega dito no texto tem que ser o da ficha de hoje
+  if (fz.entrega && fz.entrega.mes && !fz.pronto) { const MESES_FU = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+    const me = /\b(?:entrega|entregue|entregam|chaves|fica pront[oa]|ficam pront[oa]s|pront[oa])\b(?: \w+){0,4}? (?:em|para|pra|ate|no mes de|no fim de|no final de|no comeco de|no inicio de) (janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b/.exec(sm);
+    if (me && MESES_FU.indexOf(me[1]) + 1 !== Number(fz.entrega.mes)) return 'o texto diz entrega em ' + me[1] + ', mas na ficha de hoje ' + nm + ' entrega em ' + String(fz.entrega.mes).padStart(2, '0') + '/' + fz.entrega.ano + ': escreva o mês e o ano da ficha'; }
   const qm = /\b(\d)\s*(?:quartos|dormitorios)\b/.exec(sm), qf = /\b(\d)\s*(?:quartos|dormitorios)\b/.exec(sf);
   if (qm && qf && qm[1] !== qf[1]) return 'o texto diz ' + qm[1] + ' quartos, mas ' + nm + ' tem ' + qf[1] + ': escreva igual à ficha';
   const bP = (/ - ([^(]+?)\s*\(ref/i.exec(pasta) || [])[1] || '', iP = bP ? geoBairro(bP) : -1, iMs = [...String(msg).matchAll(/\b(?:no|na|em|bairro)\s+(\p{Lu}[\p{L}]+(?:\s+(?:d[aeo]s?\s+)?\p{Lu}[\p{L}]+){0,2})/gu)].map(x => geoBairro(x[1])).filter(v => v >= 0);
@@ -5578,6 +5670,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           return json(res, out);
         }
         else if (ac === 'travas') return json(res, { ok: true, lista: travasGerente.lista || [] });
+        else if (ac === 'buscar_imoveis') { let p = {}; try { p = JSON.parse(b.texto || '{}'); } catch (e) { } return json(res, { ok: true, texto: buscarImoveisTxt(p) }); }   // 12/12/2026: mesma busca da ferramenta da assistente; texto = JSON { tipo, bairro, zona, precoMax, quartos, pronto }
         else if (ac === 'travas_salvar') {   // 08/12/2026: o gerente do atendimento liga/ajusta travas sem mexer no código. texto = JSON {lista: [...]} (substitui a lista inteira)
           let p = {}; try { p = JSON.parse(b.texto || '{}'); } catch (e) { return json(res, { erro: 'texto não é JSON' }, 400); }
           const lista = Array.isArray(p.lista) ? p.lista.slice(0, 80) : null; if (!lista) return json(res, { erro: 'mande {lista: [...]}' }, 400);
