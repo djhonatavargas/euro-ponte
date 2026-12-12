@@ -5678,6 +5678,19 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
         }
         else if (ac === 'travas') return json(res, { ok: true, lista: travasGerente.lista || [] });
         else if (ac === 'buscar_imoveis') { let p = {}; try { p = JSON.parse(b.texto || '{}'); } catch (e) { } return json(res, { ok: true, texto: buscarImoveisTxt(p) }); }   // 12/12/2026: mesma busca da ferramenta da assistente; texto = JSON { tipo, bairro, zona, precoMax, quartos, pronto }
+        else if (ac === 'travas_juntar') {   // 12/12/2026: acrescenta ou troca travas pelo id, sem reenviar a lista inteira. texto = JSON {lista: [{id, re, acao, ..., antes: 'id de outra trava' (opcional, só para trava nova)}], tirar: ['id', ...] (opcional)}
+          let p = {}; try { p = JSON.parse(b.texto || '{}'); } catch (e) { return json(res, { erro: 'texto não é JSON' }, 400); }
+          const novas = Array.isArray(p.lista) ? p.lista : [], tirarIds = Array.isArray(p.tirar) ? p.tirar.map(String) : [];
+          if (!novas.length && !tirarIds.length) return json(res, { erro: 'mande {lista: [...]} ou {tirar: [...]}' }, 400);
+          const ruins = []; for (const tv of novas) { try { if (!tv || !tv.id) throw new Error('id'); new RegExp(tv.re, 'i'); if (tv.cliente) new RegExp(tv.cliente, 'i'); if (!['tirar', 'trocar', 'avisar'].includes(tv.acao)) throw new Error('acao'); } catch (e) { ruins.push((tv && tv.id) || '?'); } }
+          if (ruins.length) return json(res, { erro: 'travas inválidas', ruins }, 400);
+          try { gravarJson(path.join(DADOS, 'travas-gerente-backup-' + Date.now() + '.json'), travasGerente); } catch (e) { }
+          let lista = (travasGerente.lista || []).filter(t => t && !tirarIds.includes(String(t.id)));
+          for (const tv of novas) { const limpa = Object.assign({}, tv); delete limpa.antes; const i = lista.findIndex(t => t.id === tv.id);
+            if (i >= 0) lista[i] = Object.assign({}, lista[i], limpa); else { const j = tv.antes ? lista.findIndex(t => t.id === tv.antes) : -1; if (j >= 0) lista.splice(j, 0, limpa); else lista.push(limpa); } }
+          lista = lista.slice(0, 80); travasGerente = { lista, em: Date.now() }; gravarJson(TRAVAS_ARQ, travasGerente); log('travas do gerente juntadas', novas.length, 'tiradas', tirarIds.length, 'total', lista.length);
+          return json(res, { ok: true, total: lista.length, ids: lista.map(t => t.id) });
+        }
         else if (ac === 'travas_salvar') {   // 08/12/2026: o gerente do atendimento liga/ajusta travas sem mexer no código. texto = JSON {lista: [...]} (substitui a lista inteira)
           let p = {}; try { p = JSON.parse(b.texto || '{}'); } catch (e) { return json(res, { erro: 'texto não é JSON' }, 400); }
           const lista = Array.isArray(p.lista) ? p.lista.slice(0, 80) : null; if (!lista) return json(res, { erro: 'mande {lista: [...]}' }, 400);
