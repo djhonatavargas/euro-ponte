@@ -2771,10 +2771,30 @@ async function rodarEnsaio(p) {
   const jid = 'ensaio' + Date.now() + '@s.whatsapp.net';
   const ctx = { jid, telefone: '', nome: String(p.nome || ''), dono: false, notas: [], audioAgora: !!p.audio, rotina: '', ensaio: true, veioAnuncio: /an[uú]ncio/i.test(String((p.msgs || [])[0] || '')) };
   if (p.alt) { ctx.regrasAlt = {}; for (const f of ARQS_REGRAS) { try { ctx.regrasAlt[f] = fs.readFileSync(path.join(REGRAS_TESTE, f), 'utf8'); } catch (e) { } } ensaio.alt = Object.keys(ctx.regrasAlt); }
+  // 12/12/2026 (Igor, programador): o ensaio simula o código do anúncio como o WhatsApp passa no lead de verdade ({ anuncio: '<id>' ou 'mkt-<listingId>', origem: 'anuncio'|'marketplace'|'followup', titulo, historico: [{autor:'ia'|'cliente', texto}] })
+  const ensaioAd = String(p.anuncio || '').trim(), ensaioOrig = String(p.origem || '').toLowerCase();
+  if (ensaioAd) {
+    const mk = /^mkt-/.test(ensaioAd) || ensaioOrig === 'marketplace';
+    chats[jid] = { anuncio: { anuncioId: ensaioAd, titulo: String(p.titulo || (mk ? 'Anúncio do Facebook Marketplace (o preço do anúncio é a entrada do imóvel)' : '')).slice(0, 120), link: mk ? 'https://www.facebook.com/marketplace/item/' + ensaioAd.replace(/^mkt-/, '') + '/' : '', app: mk ? 'marketplace' : '', em: Date.now() } };
+    ctx.veioAnuncio = true;
+  }
+  try { return await rodarEnsaioCorpo(p, jid, ctx, ensaioOrig); } finally { if (ensaioAd) delete chats[jid]; }
+}
+async function rodarEnsaioCorpo(p, jid, ctx, ensaioOrig) {
   let ferr = FERRAMENTAS;   // 26/11/2026: teste das regras sob demanda (só o título de cada melhoria vai junto; o texto ela lê com ler_regra)
   if (p.demanda === false) { ctx.semDemanda = true; ferr = FERRAMENTAS.filter(t => t.name !== 'ler_regra'); }   // 05/12/2026: o modo sob demanda está no ar; demanda:false testa o modo antigo (texto inteiro)
   else { ensaio.demanda = regrasDemandaLigado(ctx) || !!p.demanda; ctx.demanda = ensaio.demanda; if (p.demanda && !regrasDemandaLigado(ctx)) ctx.regrasAlt = Object.assign(ctx.regrasAlt || {}, { 'MELHORIAS-APROVADAS.md': indiceDemanda() }); if (!ctx.demanda) ferr = FERRAMENTAS.filter(t => t.name !== 'ler_regra'); }
   const system = sistema(ctx), messages = [];
+  // 12/12/2026 (Igor, programador): origem 'followup' (ou qualquer historico): mensagens anteriores (ex.: o follow-up do Rafa) antes da 1ª fala do cliente
+  if (Array.isArray(p.historico) && p.historico.length) {
+    for (const h of p.historico.slice(0, 30)) {
+      const ia = /^(ia|corretor|assistente|djhonata|rafa)$/i.test(String((h && h.autor) || '')), t = String((h && h.texto) || h || '').slice(0, 3000); if (!t) continue;
+      const role = ia ? 'assistant' : 'user', ult = messages[messages.length - 1];
+      if (!messages.length && role === 'assistant') messages.push({ role: 'user', content: [{ type: 'text', text: '[início da conversa anterior]' }] });
+      if (ult && ult.role === role) ult.content.push({ type: 'text', text: t }); else messages.push({ role, content: [{ type: 'text', text: t }] });
+      ensaio.saida.push({ autor: ia ? 'ia' : 'cliente', texto: '(histórico) ' + t });
+    }
+  }
   let etapaFu = 0;
   const ENSAIO_FU = [
     { rot: 'Passaram 3 horas sem resposta', instr: '[ROTINA AUTOMÁTICA — não é mensagem do cliente] Retomada: o cliente não responde desde a sua última mensagem (há umas 3 horas). Releia a conversa. Se fizer sentido, mande UMA mensagem curta e natural retomando de onde parou (uma pergunta simples que convide a responder), sem repetir o que já mandou e sem pressionar.' },
