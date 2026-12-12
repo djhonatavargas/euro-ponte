@@ -736,7 +736,7 @@ function buscarImoveisTxt(e) {
   for (const p of pastasImoveis()) {
     try {
       const d = dadosDaFicha(p); if (!d.preco) continue;
-      const ft = lerTexto(path.join(p, 'ficha.md')), t = nz(d.tipo) || nz((/🏡\s*([^\n]+)/u.exec(ft) || [])[1] || '');   // o tipo da ficha manda; a linha 🏡 só entra quando a ficha não diz o tipo
+      const ft = lerTexto(path.join(p, 'ficha.md')), t0 = nz(d.tipo), t = /sozinha|isolada|gemin|sobrado|terre|apart|\bapto\b|lote/.test(t0) ? t0 : (t0 + ' ' + nz((/🏡\s*([^\n]+)/u.exec(ft) || [])[1] || '')).trim();   // o tipo da ficha manda; a linha 🏡 só completa quando a ficha diz só "casa" ou não diz nada
       const bairro = (((/ - ([^(]+?)\s*\(ref/i.exec(p) || [])[1] || (/-\s*Bairro:\s*([^\n]+)/i.exec(ft) || [])[1] || '').split(' - ').pop() || '').trim(), bn = nz(bairro);
       const ehTerreno = !!d.terreno && !/casa|sobrado|gemin|apart|apto/.test(t), apto = /apart|\bapto\b/.test(t), sozinha = /sozinha|isolada/.test(t) || (!apto && !ehTerreno && !/gemin|sobrado/.test(t) && /\bcasa\b/.test(t)), gem = !sozinha && !apto && /gemin|sobrado/.test(t), sobrado = /sobrado/.test(t), terreo = /terre/.test(t) || (sozinha && !sobrado);
       const q = Number((/\b(\d)\s*(?:quartos|dormit[óo]rios|su[íi]tes)\b/i.exec(ft) || [])[1]) || 0;
@@ -748,7 +748,7 @@ function buscarImoveisTxt(e) {
   const noLugar = (x) => (!ba || (x.bn && (x.bn.includes(ba) || ba.includes(x.bn)))) && (!zn || x.zona === zn);
   const linha = (x) => { let ent = 0; try { const r = simularFluxo({ imovel: x.p }); if (r && !r.erro) ent = Number(r.entrada) || 0; } catch (err) { }
     const rf = geoRef(x.p);
-    return `- ${x.d.nome}${rf ? ' (ref ' + rf + ')' : ''} · ${x.bairro || 'bairro na ficha'}${x.zona ? ' (zona ' + x.zona + ')' : x.fora ? ' (fora de Joinville)' : ''} · ${x.d.tipo || 'tipo na ficha'}${x.q ? ' · ' + x.q + ' quartos' : ''} · ${brl(x.d.preco)} · ${x.d.pronto ? 'pronto para morar' : x.d.entrega ? 'entrega ' + String(x.d.entrega.mes).padStart(2, '0') + '/' + x.d.entrega.ano : 'entrega na ficha'}${ent ? ' · entrada ' + brl(ent) : ''}`; };
+    return `- ${x.d.nome}${rf ? ' (ref ' + rf + ')' : ''} · ${x.bairro || 'bairro na ficha'}${x.zona ? ' (zona ' + x.zona + ')' : x.fora ? ' (fora de Joinville)' : ''} · ${x.d.tipo || 'tipo na ficha'}${x.q ? ' · ' + x.q + (x.q > 1 ? ' quartos' : ' quarto') : ''} · ${brl(x.d.preco)} · ${x.d.pronto ? 'pronto para morar' : x.d.entrega ? 'entrega ' + String(x.d.entrega.mes).padStart(2, '0') + '/' + x.d.entrega.ano : 'entrega na ficha'}${ent ? ' · entrada ' + brl(ent) : ''}`; };
   const ord = (a, b) => a.d.preco - b.d.preco;
   const doTipo = todos.filter(x => bateTipo(x) && bateResto(x)), aqui = doTipo.filter(noLugar).sort(ord), fora = doTipo.filter(x => !noLugar(x)).sort(ord);
   const pedido = [tp && 'tipo ' + tp, ba && 'bairro ' + ba, zn && 'zona ' + zn, pmax && 'até ' + brl(pmax), qmin && qmin + ' quartos ou mais', soPronto && 'pronto'].filter(Boolean).join(', ') || 'todos';
