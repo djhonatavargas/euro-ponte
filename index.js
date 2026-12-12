@@ -4953,10 +4953,20 @@ function motivoNaoLer(jid) {
   // construtor ou contato pessoal) também fica não lido e fora do arquivo, até ele ver no celular ou alguém responder.
   // "Ok", "obrigado" e figurinha não contam; meia hora de espera para a assistente responder; depois de 30 dias deixa de segurar.
   const semEmoji = (t) => semAcento(String(t || '')).replace(/[\p{Extended_Pictographic}\u200d\ufe0f\u{1F3FB}-\u{1F3FF}]/gu, ' ').replace(/\s+/g, ' ').trim();   // "ok 👍" e "obrigada 🙏" são só agradecimento
-  const reais = doCliente.filter(m => { const t = String(m.texto || '').trim(), x = semEmoji(t); return m.tipo !== 'sticker' && (t || m.tipo === 'audio') && !(t && !x) && !RE_ACK(x); });
+  const reais = doCliente.filter(m => { const t = String(m.texto || '').trim(), x = semEmoji(t); return m.tipo !== 'sticker' && (t || m.tipo === 'audio') && !(t && soEncerramento(x)); });
   const ultR = reais.length ? reais[reais.length - 1].ts || 0 : 0;
   if (ultR && ultR > (c.lidoEm || 0) && Date.now() - ultR > 30 * 60e3 && Date.now() - ultR < 30 * 864e5) return 'cliente esperando resposta';
   return '';
+}
+// Mensagem que só encerra a conversa ("ok valeu", "obrigada, boa noite", "de nada", "fechou", "tá bom então"): não é cliente esperando resposta.
+// Cumprimento sozinho ("boa tarde") conta como assunto novo. Recebe o texto já sem acento e sem emoji.
+const PAL_FIM = new Set('ok okay oki blz beleza certo certinho ta tah bom boa entao tudo bem valeu vlw obrigado obrigada obrigadao obg obgd obgda obgdo brigado brigada brigadao muito mto mt de nada denada dnd imagina fechou fechado fecho combinado show top otimo otima perfeito perfeita legal massa joia sim isso entendi tendi entendido amem deus abencoe te lhe abraco abracos noite tarde dia amigo amiga querido querida eu que agradeco agradecemos a atencao pela pelo sem duvida duvidas igualmente tmj por mesmo viu grato grata gratidao disponha ate mais logo tchau flw falou e o um bjs bjo beijo beijos excelente maravilha oi ola opa'.split(' '));
+function soEncerramento(x) {
+  x = String(x || '').toLowerCase(); if (RE_ACK(x)) return true;
+  const w = x.replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean); if (!w.length) return true;
+  if (w.length > 10 || !w.every(p => PAL_FIM.has(p) || /^k{2,}$/.test(p) || /^(?:rs)+$/.test(p) || /^(?:ha|he)+h?$/.test(p))) return false;
+  const resto = w.filter(p => !['oi', 'ola', 'opa', 'bom', 'boa', 'dia', 'tarde', 'noite', 'tudo', 'bem'].includes(p));
+  return !(!resto.length && w.some(p => ['oi', 'ola', 'opa', 'dia', 'tarde', 'noite'].includes(p)));   // só cumprimento: não é encerramento
 }
 async function marcarLidaWhats(jid) {   // 12/12/2026: marca UMA conversa como lida no WhatsApp dele, se o servidor a tem como não lida
   const c = chats[jid]; if (!c || !sock || !conectado || !naoLidaServidor(jid)) return false;
@@ -5702,8 +5712,14 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
             .map(j => { const c = chats[j]; return { jid: j, nome: c.nome || contatos[j] || '', tel8: tel8Chat(j), ult: c.ult || 0, ultAutor: c.ultAutor || '', ultTexto: String(c.ultTexto || '').slice(0, 80), motivo: motivoNaoLer(j), etiquetas: etiquetasDe(j).map(e => e.nome) }; }).sort((x, y) => y.ult - x.ult);
           if (b.on !== true) return json(res, { ok: true, total: itens.length, precisam: itens.filter(x => x.motivo).length, itens: itens.slice(0, 300) });
           const quais = itens.filter(x => p.modo === 'todas' || x.motivo).map(x => x.jid);
-          (async () => { let feitos = 0, falhas = 0; for (const j of quais) { if (!sock || !conectado) break; try { await arquivarChat(j, false); feitos++; } catch (e) { falhas++; } await dorme(400); } log('arquivo: desarquivadas as não lidas', feitos, falhas ? 'falhas ' + falhas : '', p.modo === 'todas' ? '(todas)' : '(só as que precisam dele)'); })();
-          return json(res, { ok: true, desarquivando: quais.length, modo: p.modo === 'todas' ? 'todas' : 'precisam' });
+          const resto = p.marcarResto && p.modo !== 'todas' ? itens.filter(x => !x.motivo).map(x => x.jid) : [];   // as que não precisam dele: marcadas como lidas, continuam no arquivo
+          (async () => {
+            let feitos = 0, falhas = 0, lidas = 0;
+            for (const j of quais) { if (!sock || !conectado) break; try { await arquivarChat(j, false); feitos++; } catch (e) { falhas++; } await dorme(400); }
+            for (const j of resto) { if (!sock || !conectado) break; try { if (await marcarLidaWhats(j)) lidas++; } catch (e) { falhas++; } await dorme(350); }
+            log('arquivo: desarquivadas as não lidas', feitos, p.modo === 'todas' ? '(todas)' : '(só as que precisam dele)', resto.length ? '| marcadas como lidas no arquivo ' + lidas : '', falhas ? '| falhas ' + falhas : '');
+          })();
+          return json(res, { ok: true, desarquivando: quais.length, marcandoLidas: resto.length, modo: p.modo === 'todas' ? 'todas' : 'precisam' });
         }
         else if (ac === 'arquivar') {
           let alvos = []; try { alvos = JSON.parse(b.texto || '[]'); } catch (e) { }
