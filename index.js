@@ -43,7 +43,10 @@ function lerEnv() {
 }
 const ENV = lerEnv();
 const API_KEY = ENV.ANTHROPIC_API_KEY || '';
-const MODELO = ENV.MODELO || 'claude-haiku-5-5';
+// 12/12/2026 (decisão do Djhonata, "ligar de vez"): a Bia sai do Haiku e responde pelo Sonnet 5.5. O Haiku fica de apoio: é a reserva (se o principal falhar, a resposta sai por ele) e faz as tarefas internas (perfil, classificação, cliente simulado).
+// Dá para trocar sem publicar código: painel acao "modelo" (texto = id do modelo) grava em estado.modeloIA.
+const MODELO = ENV.MODELO_BIA || 'claude-sonnet-5-5', MODELO_APOIO = ENV.MODELO_APOIO || 'claude-haiku-5-5', MODELOS_IA = ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5'];
+function modeloIA() { try { const m = String((estado && estado.modeloIA) || '').trim(); return MODELOS_IA.includes(m) ? m : MODELO; } catch (e) { return MODELO; } }
 const TOKEN = ENV.TOKEN || '';
 const PORTA = Number(ENV.PORTA || 8080);
 const DONO = ENV.DONO || '554799043294';          // WhatsApp pessoal do Djhonata (sem o 9 extra)
@@ -295,6 +298,9 @@ function catalogoFiltrado(t, f) {
 function ofertaFiltrada(t, f) {
   return String(t || '').split(/\n(?=\S)/).filter(bl => { const b = normB(bl.split(':')[0]); return !GEOJOI.nomes.some(n => normB(n) === b) || f.nomes.has(b); }).join('\n');
 }
+// 12/12/2026 (Bia no Sonnet): as regras fixas ficam 1 hora no cache da IA. A escrita custa 2x a entrada (uns US$ 0,34 no Sonnet), mas deixa de se repetir a cada pausa de 5 minutos entre mensagens; a leitura renova o prazo sem custo.
+// Se a API recusar o prazo de 1 hora, o servidor volta sozinho ao de 5 minutos (estado.cache1h = false).
+function cacheFixo() { return estado.cache1h === false ? { type: 'ephemeral' } : { type: 'ephemeral', ttl: '1h' }; }
 function sistema(ctx) {
   if (ctx.dono && !(estado.teste && estado.teste.ativo)) return sistemaDono(ctx);
   const partes = [ADAPTADOR], filtroB = bairrosDoFiltro(ctx); let catTxt = '';
@@ -361,7 +367,7 @@ Esta conversa pode ter mensagens antigas de quando ele testou a assistente fingi
       else din += `\nAGENDA: você já mandou a agenda para este cliente em ${quandoFoi(ag)}. Não mande de novo: quando for convidar, pergunte o dia e o horário que fica bom e marque você mesma com agenda_visita (ele também pode marcar pelo link que você já passou). Só mande a agenda de novo se ele pedir (não achou o link, quer remarcar).`;
     }
   }
-  return [{ type: 'text', text: fixo, cache_control: { type: 'ephemeral' } }].concat(regiao ? [{ type: 'text', text: regiao, cache_control: { type: 'ephemeral' } }] : [], [{ type: 'text', text: din }]);
+  return [{ type: 'text', text: fixo, cache_control: cacheFixo() }].concat(regiao ? [{ type: 'text', text: regiao, cache_control: { type: 'ephemeral' } }] : [], [{ type: 'text', text: din }]);
 }
 function sistemaDono(ctx) {
   const d = agoraSP();
@@ -731,7 +737,7 @@ function falaDeChegada(t) {   // uma mensagem do cliente (texto ou áudio transc
   return !!s && s.length <= 80 && RE_CHEGUEI.test(s);
 }
 function clienteChegou(jid) {
-  try { const v = (estado.visitas || {})[jid]; if (!v || !v.q) return false; const T = quandoMs(v.q); if (!T || Math.abs(Date.now() - T) > 2 * 3600e3) return false;
+  try { const v = (estado.visitas || {})[jid]; if (!v || !v.q || v.local) return false;   /* visita no imóvel: a resposta fixa fala do escritório, então fica com a IA */ const T = quandoMs(v.q); if (!T || Math.abs(Date.now() - T) > 2 * 3600e3) return false;
     global.__chegou = global.__chegou || new Map(); if (Date.now() - (global.__chegou.get(jid) || 0) < 30 * 60e3) return false;
     const h = lerConv(jid), falas = []; for (let i = h.length - 1; i >= 0 && h[i].role === 'user'; i--) falas.push(String(h[i].texto || ''));
     if (!falas.length || RE_NAO_CHEGOU.test(semAcento(falas.join(' ')).toLowerCase())) return false;
@@ -2754,9 +2760,9 @@ async function clienteSimulado(persona, nota) {   // 26/11/2026 (Djhonata): test
   const sys = 'Você faz o papel de um CLIENTE no WhatsApp conversando com um corretor de imóveis de Joinville (as mensagens dele entre [[tts: ]] são áudios que você ouviu). Quem é o cliente e como ele é: ' + persona + '\nRegras: responda como esse cliente responderia de verdade, curto (1 a 2 linhas, jeito de WhatsApp), só com o que o personagem sabe. Não facilite: só conte sua situação, seu dinheiro ou seu motivo se o corretor perguntar ou se fizer sentido. Se a mensagem do corretor não tiver pergunta, for repetida, comprida demais ou não te der motivo para responder, perca interesse: responda seco ("ok", "vou ver") e, se acontecer de novo, escreva só SUMIU. Se o corretor te fizer uma boa pergunta ou mostrar algo que resolve teu problema, responda com interesse. Se a visita ficar marcada com dia e hora e você aceitou, escreva só FIM.';
   try {
     const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: jsonLimpo({ model: MODELO, max_tokens: 500, system: sys, messages: [{ role: 'user', content: 'Conversa até agora:\n' + conv + '\n\nEscreva só a próxima mensagem do cliente (ou FIM, ou SUMIU).' + (nota ? ' ' + nota : '') }] }) });
+      body: jsonLimpo({ model: MODELO_APOIO, max_tokens: 500, system: sys, messages: [{ role: 'user', content: 'Conversa até agora:\n' + conv + '\n\nEscreva só a próxima mensagem do cliente (ou FIM, ou SUMIU).' + (nota ? ' ' + nota : '') }] }) });
     if (!r.ok) return 'ERRO API ' + r.status;
-    const j = await r.json(); if (j.usage) { registrarUso(j.usage); ensaio.custo = Math.round(((ensaio.custo || 0) + custoUso(j.usage)) * 1e4) / 1e4; }
+    const j = await r.json(); if (j.usage) { registrarUso(j.usage, MODELO_APOIO); ensaio.custo = Math.round(((ensaio.custo || 0) + custoUso(j.usage, MODELO_APOIO)) * 1e4) / 1e4; }
     return ((j.content || []).filter(b => b.type === 'text').map(b => b.text).join(' ') || '').trim().slice(0, 600);
   } catch (e) { return 'ERRO ' + e.message; }
 }
@@ -2813,7 +2819,7 @@ async function rodarEnsaio(p) {
     if (ult && ult.role === 'user') ult.content.push({ type: 'text', text: txt }); else messages.push({ role: 'user', content: [{ type: 'text', text: txt }] });
     for (let volta = 0; volta < 9; volta++) {
       const resp = await claude(system, messages, ferr);
-      { const u = resp.usage || {}; (ensaio.tokens = ensaio.tokens || []).push((u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0)); ensaio.custo = Math.round(((ensaio.custo || 0) + custoUso(u)) * 1e4) / 1e4; }
+      { const u = resp.usage || {}; (ensaio.tokens = ensaio.tokens || []).push((u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0)); ensaio.custo = Math.round(((ensaio.custo || 0) + custoUso(u, resp.model)) * 1e4) / 1e4; }
       messages.push({ role: 'assistant', content: (resp.content || []).length ? resp.content : [{ type: 'text', text: '(sem resposta)' }] });
       const resultados = [];
       for (const bl of resp.content || []) {
@@ -2892,7 +2898,7 @@ ${txt}`;
     try {
       const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, body: jsonLimpo({ model: CONS_MODELO, max_tokens: 16000, system: [{ type: 'text', text: sis, cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content: `Reescreva só esta parte (${i + 1} de ${partes.length}):\n\n${partes[i]}` }] }), signal: AbortSignal.timeout(9 * 60e3) });
       if (!r.ok) throw new Error('API ' + r.status + ' ' + (await r.text()).slice(0, 200));
-      const j = await r.json(); if (j.usage) registrarUso(j.usage);
+      const j = await r.json(); if (j.usage) registrarUso(j.usage, CONS_MODELO);
       novo = (j.content || []).map(x => x.text || '').join('').trim();
       if (j.stop_reason === 'max_tokens') novo = '';
     } catch (e) { log('consolidação parte', i + 1, e.message); novo = ''; }
@@ -3097,7 +3103,17 @@ function montarMensagens(jid, imagens, rotina) {
 function jsonLimpo(o) {
   return JSON.stringify(o).replace(/(^|[^\\])((?:\\\\)*)\\u(d[89ab][0-9a-f]{2})(?!\\ud[c-f][0-9a-f]{2})/gi, '$1$2').replace(/(^|[^\\])((?:\\\\)*)(\\ud[89ab][0-9a-f]{2})?\\u(d[c-f][0-9a-f]{2})/gi, (m, a, b, alto) => alto ? m : a + b);
 }
+// 12/12/2026: o modelo vem de modeloIA() (Sonnet 5.5). Se ele falhar de vez (limite, sobrecarga, modelo ou pedido recusado), a mesma chamada sai pelo modelo de apoio, para o cliente não ficar sem resposta.
 async function claude(system, messages, ferramentas = FERRAMENTAS, quem = 'rotinas') {
+  const principal = modeloIA();
+  try { return await claudeCom(principal, system, messages, ferramentas, quem); }
+  catch (e) {
+    if (principal === MODELO_APOIO || !/^API /.test(String(e && e.message))) throw e;
+    log('modelo principal falhou; a resposta sai pelo modelo de apoio', principal, '->', MODELO_APOIO, e.message);
+    return await claudeCom(MODELO_APOIO, system, messages, ferramentas, quem);
+  }
+}
+async function claudeCom(modelo, system, messages, ferramentas, quem) {
   for (let tentativa = 0; tentativa < 3; tentativa++) {
     let r;
     try {
@@ -3105,7 +3121,7 @@ async function claude(system, messages, ferramentas = FERRAMENTAS, quem = 'rotin
         method: 'POST',
         headers: { 'x-api-key': API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
         // a IA pensa antes de responder: 1500 era pouco e às vezes acabava só pensando (max_tokens)
-        body: jsonLimpo({ model: MODELO, max_tokens: 4000, system, tools: ferramentas, messages })
+        body: jsonLimpo({ model: modelo, max_tokens: 4000, system, tools: ferramentas, messages })
       });
     } catch (e) {   // internet do servidor oscilou ("fetch failed"): tenta de novo
       log('erro de rede com a IA', e.message, 'tentativa', tentativa + 1);
@@ -3113,33 +3129,38 @@ async function claude(system, messages, ferramentas = FERRAMENTAS, quem = 'rotin
       await new Promise(res => setTimeout(res, 4000 * (tentativa + 1)));
       continue;
     }
-    if (r.ok) { const j = await r.json(); if (j.usage) { registrarUso(j.usage); registrarUsoConversa(quem, j.usage); } return j; }
+    if (r.ok) { const j = await r.json(); if (j.usage) { registrarUso(j.usage, j.model || modelo); registrarUsoConversa(quem, j.usage, undefined, j.model || modelo); } return j; }
     const corpo = await r.text();
-    log('erro API', r.status, corpo.slice(0, 300));
+    log('erro API', r.status, modelo, corpo.slice(0, 300));
+    if (r.status === 400 && /ttl|cache_control/i.test(corpo) && Array.isArray(system) && system.some(b => b && b.cache_control && b.cache_control.ttl)) {   // a API recusou o cache de 1 hora: desliga e repete já com o de 5 minutos
+      estado.cache1h = false; salvarEstado(); log('cache de 1 hora recusado pela API; voltando ao de 5 minutos');
+      system = system.map(b => b && b.cache_control && b.cache_control.ttl ? Object.assign({}, b, { cache_control: { type: 'ephemeral' } }) : b); tentativa--; continue;
+    }
     if (![429, 500, 502, 503, 529].includes(r.status)) throw new Error('API ' + r.status);
     await new Promise(res => setTimeout(res, 4000 * (tentativa + 1)));
   }
   throw new Error('API indisponível');
 }
 // custo por conversa (03/12/2026): quem = jid do cliente ou 'rotinas'; u vazio conta uma resposta nova
-function registrarUsoConversa(quem, u, nome) {
+function registrarUsoConversa(quem, u, nome, modelo) {
   try {
     const dia = agoraSP().toISOString().slice(0, 10), f = path.join(DADOS, 'uso-conversas.json'), t = lerJson(f, {});
     const d = t[dia] || (t[dia] = {}), c = d[quem] || (d[quem] = { custo: 0, chamadas: 0, respostas: 0, entrada: 0, saida: 0 });
-    if (u) { c.custo = Math.round((c.custo + custoUso(u)) * 1e6) / 1e6; c.chamadas++; c.entrada += (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0); c.saida += u.output_tokens || 0; } else { c.respostas++; if (nome) c.nome = String(nome).slice(0, 40); }
+    if (u) { c.custo = Math.round((c.custo + custoUso(u, modelo)) * 1e6) / 1e6; c.chamadas++; c.entrada += (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0); c.saida += u.output_tokens || 0; } else { c.respostas++; if (nome) c.nome = String(nome).slice(0, 40); }
     const dias = Object.keys(t).sort(); while (dias.length > 21) delete t[dias.shift()];
     gravarJson(f, t);
   } catch (e) { }
 }
-function registrarUso(u) {
+function registrarUso(u, modelo) {
   const dia = agoraSP().toISOString().slice(0, 10);
   const f = path.join(DADOS, 'uso.json');
   const t = lerJson(f, {});
   const d = t[dia] || { entrada: 0, cache_escrita: 0, cache_lida: 0, saida: 0, chamadas: 0 };
   d.entrada += u.input_tokens || 0; d.cache_escrita += u.cache_creation_input_tokens || 0; d.cache_lida += u.cache_read_input_tokens || 0; d.saida += u.output_tokens || 0; d.chamadas++;
-  const custo = custoUso(u); d.custo = Math.round(((d.custo || 0) + custo) * 1e6) / 1e6;
+  const custo = custoUso(u, modelo); d.custo = Math.round(((d.custo || 0) + custo) * 1e6) / 1e6;
+  { const km = String(modelo || modeloIA()).replace(/^claude-/, '').replace(/-\d{8}$/, ''), mm = d.modelos || (d.modelos = {}), x = mm[km] || (mm[km] = { chamadas: 0, custo: 0 }); x.chamadas++; x.custo = Math.round((x.custo + custo) * 1e6) / 1e6; }   // 12/12/2026: quanto cada modelo gastou no dia
   // chamadas que passaram de 100 mil tokens de entrada (pagam 5x) e a maior entrada do dia: para ver no status se as instruções voltaram a estourar
-  { const ent = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0); if (ent > PRECO_IA.limite) d.acima100k = (d.acima100k || 0) + 1; d.maiorEntrada = Math.max(d.maiorEntrada || 0, ent); d.ultimaEntrada = ent; }
+  { const ent = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0); if (ent > precoDoModelo(modelo).limite) d.acima100k = (d.acima100k || 0) + 1; d.maiorEntrada = Math.max(d.maiorEntrada || 0, ent); d.ultimaEntrada = ent; }
   t[dia] = d; gravarJson(f, t);
   const s = estado.saldos || (estado.saldos = {}); s.claudeGasto = (s.claudeGasto || 0) + custo;   // gasto desde o último saldo informado
 }
@@ -3147,10 +3168,13 @@ function registrarUso(u) {
 // ---------- Saldos e pagamentos (aba Pagamentos do CRM) ----------
 // Preço do Claude Haiku 5.5 em US$ por milhão de tokens (página de preços da Anthropic, nov/2026). Acima de 100 mil tokens de entrada no pedido, tudo custa 5x.
 const PRECO_IA = { limite: 100000, normal: { ent: 0.10, cw5: 0.125, cw1h: 0.20, lida: 0.01, sai: 0.50 }, longo: { ent: 0.50, cw5: 0.625, cw1h: 1, lida: 0.05, sai: 2.50 } };
-function custoUso(u) {
+// 12/12/2026 (página de preços da Anthropic): Sonnet 5.5 e Opus 5.5 não têm o adicional acima de 100 mil tokens. US$ por milhão de tokens.
+const PRECOS_IA = { 'claude-haiku-5-5': PRECO_IA, 'claude-sonnet-5-5': { limite: Infinity, normal: { ent: 2, cw5: 2.50, cw1h: 4, lida: 0.10, sai: 10 } }, 'claude-opus-5-5': { limite: Infinity, normal: { ent: 4, cw5: 5, cw1h: 8, lida: 0.20, sai: 20 } } };
+function precoDoModelo(m) { m = String(m || modeloIA()); const k = Object.keys(PRECOS_IA).find(x => m.startsWith(x)); return PRECOS_IA[k] || PRECOS_IA[MODELO] || PRECOS_IA['claude-sonnet-5-5']; }
+function custoUso(u, modelo) {
   u = u || {};
   const ent = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
-  const p = ent > PRECO_IA.limite ? PRECO_IA.longo : PRECO_IA.normal;
+  const P = precoDoModelo(modelo), p = P.longo && ent > P.limite ? P.longo : P.normal;
   const cw1h = (u.cache_creation && u.cache_creation.ephemeral_1h_input_tokens) || 0, cw5 = Math.max(0, (u.cache_creation_input_tokens || 0) - cw1h);
   return ((u.input_tokens || 0) * p.ent + cw5 * p.cw5 + cw1h * p.cw1h + (u.cache_read_input_tokens || 0) * p.lida + (u.output_tokens || 0) * p.sai) / 1e6;
 }
@@ -3200,7 +3224,7 @@ function dadosSaldos() {   // tudo o que o servidor sabe, para o CRM montar os c
   const uso = lerJson(path.join(DADOS, 'uso.json'), {}), mes = agoraSP().toISOString().slice(0, 7);
   cl.gastoMes = Math.round(Object.entries(uso).filter(([d]) => d.startsWith(mes)).reduce((t, [, v]) => t + custoDia(v), 0) * 100) / 100;
   const metas = Object.fromEntries(contasMeta(man, auto).map(c => [c, metaEstimado(man, auto, c)]).filter(([, v]) => v));
-  return { claude: cl, metas, metaContas: META_CONTAS, eleven: elevenSaldo, manual: man, auto, limites: lim, links: LINK_SALDO, avisos: s.avisos || {}, modelo: MODELO };
+  return { claude: cl, metas, metaContas: META_CONTAS, eleven: elevenSaldo, manual: man, auto, limites: lim, links: LINK_SALDO, avisos: s.avisos || {}, modelo: modeloIA() };
 }
 function saldosBaixos() {   // [{id, nome, texto}] do que está abaixo do limite
   const d = dadosSaldos(), lim = d.limites, out = [], br = (v) => 'R$ ' + Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -3957,9 +3981,9 @@ async function perfilExtrair(jid) {
   const linhas = ms.map(m => new Date(m.ts || 0).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' }) + ' [' + (m.autor === 'cliente' ? 'cliente' : 'corretor') + '] ' + String(m.texto).replace(/\s+/g, ' ').slice(0, 400)).join('\n').slice(-9000);
   const ant = perfis[t8] || {};
   const pedido = 'Leia a conversa de WhatsApp de um cliente com o corretor Djhonata (casas geminadas em Joinville) e anote SÓ o que o CLIENTE disse ou confirmou, sem chutar.\nfin: sinal = dinheiro que tem para entrada/sinal (R$); fgts = saldo de FGTS (R$); fgtsTem = true se disse que tem FGTS sem valor; carro = valor do carro/moto para dar na entrada (1 se só disse que tem); parcela = parcela mensal que consegue pagar (R$); renda = renda da família (R$); aluguel = quanto paga de aluguel hoje (R$); conjuge = true se compra com cônjuge; obs = frase curta com outro dado financeiro importante (nome sujo, autônomo, aprovado na Caixa...).\nint: bairros = bairros que quer, na ordem em que falou; tipo = geminado, casa, apartamento, terreno ou vazio; prazo = pronto, planta ou tanto faz; quartos, suites, vagas = números mínimos; anuncio = imóvel que o trouxe; outros = frase curta com exigências e o que ele não gostou (ex.: "não gostou do X por ser sobrado").\nUse 0, false, "" ou [] para o que ele não disse. Valores inteiros (50 mil = 50000).\nPerfil já salvo antes (só para referência): ' + JSON.stringify({ fin: ant.fin || {}, int: ant.int || {} }) + '\n\nConversa:\n' + linhas + '\n\nResponda só JSON: {"fin": {...}, "int": {...}}';
-  const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, body: jsonLimpo({ model: MODELO, max_tokens: 900, messages: [{ role: 'user', content: pedido }] }) });
+  const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, body: jsonLimpo({ model: MODELO_APOIO, max_tokens: 900, messages: [{ role: 'user', content: pedido }] }) });
   if (!r.ok) throw new Error('API ' + r.status);
-  const j = await r.json(); const txt = (j.content || []).filter(b => b.type === 'text').map(b => b.text).join(''); const mm = txt.match(/\{[\s\S]*\}/);
+  const j = await r.json(); if (j.usage) registrarUso(j.usage, MODELO_APOIO); const txt = (j.content || []).filter(b => b.type === 'text').map(b => b.text).join(''); const mm = txt.match(/\{[\s\S]*\}/);
   if (!mm) return true;
   let novo = {}; try { novo = JSON.parse(mm[0]); } catch (e) { return true; }
   perfis[t8] = Object.assign(perfilJuntar(ant, novo), { em: Date.now(), jid });
@@ -4214,7 +4238,7 @@ function estadoPublico() {
     conectado, numero: meuNumero, qr: !!ultimoQR, whatsDesligado: !!estado.whatsDesligado, iniciando,
     assistente: !!estado.ativo, horario: ATENDE_24H ? '24 horas' : `${HORA_INI}–${HORA_FIM}`, dentroDoHorario: dentroDoHorario(), versao: VERSAO, noArDesde: NO_AR_DESDE,
     regras: ARQS_REGRAS.map(f => ({ arquivo: f, ok: !!lerTexto(f) })), imoveis: pastasImoveis().length, bloqueados: lerBloqueados().size,
-    usoHoje: hoje, revisorHoje: (estado.revisor || {})[agoraSP().toISOString().slice(0, 10)] || null, modelo: MODELO, teste: estado.teste && estado.teste.ativo ? (estado.teste.numeros || []) : [],
+    usoHoje: hoje, revisorHoje: (estado.revisor || {})[agoraSP().toISOString().slice(0, 10)] || null, modelo: modeloIA(), teste: estado.teste && estado.teste.ativo ? (estado.teste.numeros || []) : [],
     voz: !!ELEVEN_KEY, transcricao: ELEVEN_KEY ? 'ElevenLabs' : GEMINI_KEY ? 'Gemini' : '',
     audio: { transcritos: ouvido.feitas, falados: voz.feitas, erros: ouvido.erros + voz.erros, ultimoErro: (voz.ultimoErro || ouvido.ultimoErro || '').slice(0, 160) },
     rotinas: ROTINAS ? { visitas: Object.keys(estado.visitas || {}).length, lembretesHoje: rotinas.lembretes, retomadasHoje: rotinas.retomadas, horario: `${ROT_INI}–${ROT_FIM}`, retomada: `${RET_INI}–${RET_FIM}`, retornos: Object.keys(estado.retornos || {}).length } : null,
@@ -4631,7 +4655,7 @@ PROIBIDO: tocar em regra marcada RECENTE em "remover" ou "juntar"; inventar regr
 Responda SOMENTE com JSON: {"remover":[{"id":"B12","por":"A40","motivo":"..."}],"conflito":[{"id":"A7","por":"A30","total":true,"motivo":"..."}],"juntar":[{"ids":["B5","B88"],"texto":"- ...","motivo":"..."}]}. Motivos com até 12 palavras. Escreva primeiro todo o "remover", depois o "conflito"; no "juntar", no máximo 8 grupos, os mais repetidos. Dentro dos textos use aspas simples, nunca aspas duplas.`;
   const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, body: jsonLimpo({ model: ENX_MODELO, max_tokens: 30000, system: sis, messages: [{ role: 'user', content: 'Regras atuais:' + lista }] }), signal: AbortSignal.timeout(9 * 60e3) });
   if (!r.ok) return { erro: 'API ' + r.status + ' ' + (await r.text()).slice(0, 200) };
-  const j = await r.json(), bruto = (j.content || []).map(x => x.text || '').join(''); if (j.usage) registrarUso(j.usage);
+  const j = await r.json(), bruto = (j.content || []).map(x => x.text || '').join(''); if (j.usage) registrarUso(j.usage, ENX_MODELO);
   let plano; try { plano = JSON.parse(bruto.slice(bruto.indexOf('{'), bruto.lastIndexOf('}') + 1)); }
   catch (e) {   // resposta cortada ou com aspas soltas: aproveita só as remoções, que têm formato simples
     plano = { remover: [], juntar: [], conflito: [] }; let mm; const reR = /\{\s*"id"\s*:\s*"([AB]\d+)"\s*,\s*"por"\s*:\s*"([AB]\d+)"\s*,\s*"motivo"\s*:\s*"([^"]*)"\s*\}/g;
@@ -4747,11 +4771,25 @@ async function arquivarChat(jid, arquivar) {
 }
 // O modelo pode gastar parte do limite raciocinando antes de escrever; com limite baixo a resposta saía cortada
 // (foi o que dava "a IA não devolveu o JSON" no follow-up). Por isso o piso de 5.000 tokens: só se paga o que for usado.
-async function claudeTexto(system, texto, maxTokens = 3000, temperatura) {
+async function claudeTexto(system, texto, maxTokens = 3000, temperatura, modelo) {   // modelo: só para tarefa interna que fica no modelo de apoio
+  const principal = modelo || modeloIA();
+  try { return await claudeTextoCom(principal, system, texto, maxTokens); }
+  catch (e) {
+    if (principal === MODELO_APOIO || !/^API /.test(String(e && e.message))) throw e;
+    log('modelo principal falhou (texto); sai pelo modelo de apoio', principal, '->', MODELO_APOIO, e.message);
+    return await claudeTextoCom(MODELO_APOIO, system, texto, maxTokens);
+  }
+}
+async function claudeTextoCom(modelo, system, texto, maxTokens) {
   for (let t = 0; t < 3; t++) {
-    const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, body: jsonLimpo({ model: MODELO, max_tokens: Math.max(maxTokens, 5000), system, messages: [{ role: 'user', content: texto }] }) });
-    if (r.ok) { const j = await r.json(); if (j.usage) registrarUso(j.usage); return (j.content || []).map(x => x.text || '').join(''); }
-    if (![429, 500, 502, 503, 529].includes(r.status)) throw new Error('API ' + r.status + ' ' + (await r.text()).slice(0, 200));
+    const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, body: jsonLimpo({ model: modelo, max_tokens: Math.max(maxTokens, 5000), system, messages: [{ role: 'user', content: texto }] }) });
+    if (r.ok) { const j = await r.json(); if (j.usage) registrarUso(j.usage, j.model || modelo); return (j.content || []).map(x => x.text || '').join(''); }
+    const corpoT = await r.text();
+    if (r.status === 400 && /ttl|cache_control/i.test(corpoT) && Array.isArray(system) && system.some(b => b && b.cache_control && b.cache_control.ttl)) {
+      estado.cache1h = false; salvarEstado(); log('cache de 1 hora recusado pela API (texto); voltando ao de 5 minutos');
+      system = system.map(b => b && b.cache_control && b.cache_control.ttl ? Object.assign({}, b, { cache_control: { type: 'ephemeral' } }) : b); t--; continue;
+    }
+    if (![429, 500, 502, 503, 529].includes(r.status)) throw new Error('API ' + r.status + ' ' + corpoT.slice(0, 200));
     await new Promise(res => setTimeout(res, 5000 * (t + 1)));
   }
   throw new Error('API indisponível');
@@ -4972,7 +5010,7 @@ async function classificarTudo(compradores, refazer, crm = {}) {
         return `#${k + 1} nome: ${c.nome || contatos[jid] || contatos[pnDe(jid)] || '(sem nome)'} | telefone: ${tel || '?'}\n${msgs || '(sem mensagens)'}`;
       }).join('\n\n');
       let resp = '';
-      try { resp = await claudeTexto(SIS_CLASSE, blocos); } catch (e) { classif.erro = e.message; log('classificar', e.message); continue; }
+      try { resp = await claudeTexto(SIS_CLASSE, blocos, undefined, undefined, MODELO_APOIO); } catch (e) { classif.erro = e.message; log('classificar', e.message); continue; }
       const a = resp.indexOf('['), b = resp.lastIndexOf(']');
       let arr = []; try { arr = JSON.parse(resp.slice(a, b + 1)); } catch (e) { }
       for (const r of arr) { const jid = lote[(Number(r.n) || 0) - 1]; if (jid && r.cat) marca(jid, r.cat === 'duvida' ? 'cliente' : String(r.cat), String(r.motivo || '').slice(0, 80)); }
@@ -5378,6 +5416,10 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
         } else if (ac === 'uso') {   // custo por dia e por conversa (últimos 21 dias)
           const usoT = lerJson(path.join(DADOS, 'uso.json'), {}), diasU = Object.keys(usoT).sort().slice(-21);
           return json(res, { dias: Object.fromEntries(diasU.map(d => [d, usoT[d]])), conversas: lerJson(path.join(DADOS, 'uso-conversas.json'), {}) });
+        } else if (ac === 'modelo') {   // 12/12/2026: ver ou trocar o modelo da Bia sem publicar código. texto = id do modelo; vazio só mostra; "padrao" volta ao do código
+          const m = String(b.texto || '').trim();
+          if (m) { if (m === 'padrao') delete estado.modeloIA; else if (MODELOS_IA.includes(m)) estado.modeloIA = m; else return json(res, { erro: 'modelo desconhecido', opcoes: MODELOS_IA }, 400); salvarEstado(); log('modelo da Bia trocado pelo painel:', modeloIA()); }
+          return json(res, { ok: true, modelo: modeloIA(), padrao: MODELO, apoio: MODELO_APOIO, opcoes: MODELOS_IA });
         } else if (ac === 'saldos') {   // aba Pagamentos do CRM
           await lerEleven(!!b.on);
           return json(res, { saldos: dadosSaldos(), baixos: saldosBaixos() });
@@ -6147,7 +6189,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
             const system = sistema(ctx);
             for (let volta = 0; volta < (p.soWhats ? 0 : 9); volta++) {
               const resp = await claude(system, messages, FERRAMENTAS);
-              job.custo = Math.round(((job.custo || 0) + custoUso(resp.usage || {})) * 1e4) / 1e4;
+              job.custo = Math.round(((job.custo || 0) + custoUso(resp.usage || {}, resp.model)) * 1e4) / 1e4;
               messages.push({ role: 'assistant', content: (resp.content || []).length ? resp.content : [{ type: 'text', text: '(sem resposta)' }] });
               const resultados = [];
               for (const bl of resp.content || []) {
