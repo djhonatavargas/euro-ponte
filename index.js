@@ -1161,6 +1161,7 @@ async function executar(nome, entrada, ctx) {
       return 'Aviso enviado ao Djhonata. Continue atendendo o cliente normalmente.' + AVISO_INTERNO;
     }
     if (nome === 'agendar_retorno') {   // pacote de 12/11/2026: o cliente disse "falo depois das 14h30" -> a assistente chama no horário combinado
+      { const tr = travaRetornoSemCombinado(ctx, entrada); if (tr) return tr; }   // 12/12/2026 (Igor, programador): retorno só com combinado
       const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{1,2})[:h](\d{2})/.exec(String(entrada.quando || '').trim());
       if (!m) return 'Mande quando no formato AAAA-MM-DD HH:MM (horário de Joinville).';
       const q = `${m[1]}T${String(m[2]).padStart(2, '0')}:${m[3]}`, T = quandoMs(q), min = Number(m[2]) * 60 + Number(m[3]);
@@ -1177,6 +1178,7 @@ async function executar(nome, entrada, ctx) {
       catch (e) { log('fipe: falhou', e.message); return 'Não consegui consultar a tabela FIPE agora. Pergunte ao cliente se ele sabe o valor da FIPE (ou o modelo, o ano e a versão) e use 80% desse valor para abater a entrada; diga que a conta fecha no escritório.'; }
     }
     if (nome === 'agenda_visita') {
+      { const tf = travaConviteSemFgts(ctx, entrada); if (tf) return tf; }   // 12/12/2026 (Igor, programador): FGTS/com quem compra antes do horário
       const iso = (x) => x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
       const hh = (h) => String(h).padStart(2, '0') + ':00';
       const diaTxt = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', timeZone: 'UTC' });
@@ -2736,6 +2738,29 @@ const ocupado = new Set();
 // ---------- ENSAIO (26/11/2026, Djhonata): roda uma conversa inventada pela assistente, com as regras e ferramentas de verdade, sem mandar nada no WhatsApp ----------
 let ensaio = { rodando: false, saida: [] };
 const ENSAIO_LEITURA = new Set(['ler_ficha', 'simular_fluxo', 'distancia', 'imoveis_perto', 'fipe_veiculo']);
+// 12/12/2026 (Igor, programador): regra COMO CONVIDAR (OBRIGATÓRIO) não pegava no teste do perfil 12 (Leandro): horário oferecido sem perguntar FGTS nem com quem compra; e retorno marcado na rotina automática sem o cliente combinar nada
+function conversaParaTrava(ctx) { try { if (ctx.ensaio) return (ensaio.saida || []).filter(s => s.autor === 'cliente' || s.autor === 'ia').map(s => ({ autor: s.autor, texto: String(s.texto || '') })); return (lerEsp(ctx.jid) || []).filter(m => m && m.autor !== 'aviso').map(m => ({ autor: m.autor, texto: String(m.texto || '') })); } catch (e) { return []; } }
+function travaConviteSemFgts(ctx, entrada) {
+  if (!ctx || ctx.dono || !/consult|livre|ver/i.test(String((entrada || {}).acao || ''))) return '';
+  estado.travaFgts = estado.travaFgts || {};
+  if (ctx.ensaio ? ctx.travaFgts : estado.travaFgts[ctx.jid]) return '';
+  const t = conversaParaTrava(ctx).map(m => m.texto).join('\n');
+  if (!t) return '';
+  const temF = /fgts|fundo de garantia/i.test(t), temQ = /com quem|sozinh|espos[ao]|marido|mulher|namorad|noiv|companheir|c[oô]njuge|casad|compra(?:r)? junto|junto com|somar (?:a )?renda|compor (?:a )?renda/i.test(t);
+  if (temF && temQ) return '';
+  if (ctx.ensaio) ctx.travaFgts = 1; else { estado.travaFgts[ctx.jid] = Date.now(); salvarEstado(); }
+  const falta = !temF && !temQ ? 'de FGTS nem de com quem compra' : !temF ? 'de FGTS' : 'de com quem compra';
+  const perg = !temF && !temQ ? '"Tu tem Fundo de Garantia? E vai comprar sozinho ou com alguém que trabalha?"' : !temF ? '"Tu tem Fundo de Garantia?"' : '"Vai comprar sozinho ou com alguém que trabalha?"';
+  return `NÃO OFEREÇA HORÁRIO AINDA (regra COMO CONVIDAR, OBRIGATÓRIO, Djhonata): ele ainda não falou ${falta}. Pergunte numa linha (${perg}), refaça o simular_fluxo com a resposta e só então convide, chamando os dois. Se ele mesmo já pediu um dia e não quiser responder isso, siga com a agenda normalmente.`;
+}
+function travaRetornoSemCombinado(ctx, entrada) {
+  if (/^\s*teste\s*$/i.test(String((entrada || {}).assunto || ''))) return 'Retorno NÃO marcado: assunto "teste" não é combinado com o cliente. Só marque retorno com o que ficou combinado com ele.';
+  let naRotina = false;
+  if (ctx.ensaio) { const s = ensaio.saida || []; let it = -1, ic = -1; s.forEach((x, i) => { if (x.autor === 'tempo') it = i; if (x.autor === 'cliente') ic = i; }); naRotina = it > ic; }
+  else naRotina = /ROTINA AUTOM/.test(String(ctx.rotina || ''));
+  if (naRotina) return 'Retorno NÃO marcado: o cliente não respondeu nem combinou retorno (isto é rotina automática). As retomadas e os follow-ups já seguem sozinhos; não marque retorno nem diga dia e hora para chamar.';
+  return '';
+}
 async function ensaioFerramenta(nome, entrada, ctx) {
   if (nome === 'ler_regra') return lerRegraDemanda(entrada || {});
   if (nome === 'enviar_arquivo' && ctx.demanda) { const c = String((entrada || {}).caminho || ''); if (/\.mp4$/i.test(c)) { ctx.videos = ctx.videos || new Set(); if (ctx.videos.has(c)) return 'Esse vídeo já foi enviado nesta conversa: não mande de novo. Siga a conversa só com texto.'; ctx.videos.add(c); } }
@@ -2745,12 +2770,14 @@ async function ensaioFerramenta(nome, entrada, ctx) {
   if (nome === 'enviar_arquivo') { const kc = String((entrada || {}).caminho || '').split('?')[0].toLowerCase(); ctx.arqEnv = ctx.arqEnv || new Set(); if (ctx.arqEnv.has(kc)) return 'Esse arquivo já foi enviado a este cliente agora há pouco: não mande de novo. Se quiser dizer algo, mande só o texto.'; ctx.arqEnv.add(kc); }
   if (nome === 'enviar_arquivo') { try { const pz = pastaDoCaminho(String((entrada || {}).caminho || '')); if (pz) { ctx.ofertas = ctx.ofertas || {}; ctx.ofertas[pz] = 'o vídeo'; } } catch (e) { } return 'Enviado.'; }
   if (nome === 'agendar_retorno') {   // 04/12/2026: no teste o retorno também confere a data (antes aceitava data que já tinha passado)
+    { const tr = travaRetornoSemCombinado(ctx, entrada); if (tr) return tr; }   // 12/12/2026 (Igor, programador): perfil 12, retorno 'teste' no follow-up sem combinado
     const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{1,2})[:h](\d{2})/.exec(String((entrada || {}).quando || '').trim());
     if (!m) return 'Mande quando no formato AAAA-MM-DD HH:MM (horário de Joinville).';
     const q = `${m[1]}T${String(m[2]).padStart(2, '0')}:${m[3]}`, T = quandoMs(q);
     if (!T || T < (ctx.agoraSim || Date.now()) + 5 * 60e3) return 'Esse horário já passou ou é daqui a menos de 5 minutos: não marque retorno, continue a conversa agora.';
     return `Retorno marcado: você chama este cliente em ${new Date(T).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}. Diga a ele, em uma linha, que você chama nessa hora. Não mande mais nada agora.`;
   }
+  if (nome === 'agenda_visita') { const tf = travaConviteSemFgts(ctx, entrada); if (tf) return tf; }   // 12/12/2026 (Igor, programador): perfil 12, horário sem perguntar FGTS/com quem compra
   if (nome === 'agenda_visita') return /consult|livre|ver/i.test(String((entrada || {}).acao || '')) ? (/^(1[89])/.test(String((entrada || {}).aPartirDe || '')) ? 'Horários livres nesse dia: 18h e 19h.' : 'Horários livres nesse dia: 9h, 10h, 13h, 14h, 15h, 16h, 17h, 18h e 19h.') : 'Horário livre e marcado na agenda. Confirme ao cliente.';
   if (nome === 'avisar_djhonata') return 'Feito. O cliente não vê este aviso: com ele continue em primeira pessoa, como o próprio Djhonata (nada de "vou ver com o Djhonata" ou "passei para o Djhonata").';
   if (nome === 'mandar_ao_cliente') return 'Enviado.';
