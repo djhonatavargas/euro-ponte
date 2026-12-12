@@ -2240,6 +2240,8 @@ function tiraObraDePronto(t, pasta) {
   const sem = String(t).split(/(\[\[tts:[\s\S]*?\]\])/).map(pt => { const mt = /^\[\[tts:([\s\S]*?)\]\]$/.exec(pt); if (!mt) return cut(pt); const d = cut(mt[1]).trim(); return d ? '[[tts:' + d + ']]' : ''; }).join('').trim();
   return sem.length >= 8 ? sem : 'Esse imóvel já está pronto ou entrega em poucos meses, então a entrada vai na assinatura e o que faltar dá pra parcelar depois das chaves. Quer que eu te mostre a conta?';
 }
+// 12/12/2026 (Igor, programador): corta nota interna de revisão escrita solta no texto ("Sem diminutivo: ...", "nota interna: ...") até o fim da linha ou do colchete
+function tiraNotaInterna(t) { return String(t || '').replace(/[ \t]*[-–—*]?[ \t]*[\[(]?\s*\b(?:sem diminutivos?|nota interna|nota do revisor)\s*:[^\n\])]*[\])]?/gi, '').replace(/\n{3,}/g, '\n\n').trim(); }
 async function revisarSaida(f, t) {
   try {
     if (!t || f.dono) return t;
@@ -2277,6 +2279,7 @@ async function revisarSaida(f, t) {
     try { for (let k = 0; k < 3; k++) { const mm = /já passou \(([^)]+)\)/.exec(problemaNoRascunho(t) || ''); if (!mm) break; const esc = mm[1].replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&'); const sem = String(t).replace(new RegExp('(?:[^.!?\\n]|\\.(?=\\d))*' + esc + '(?:[^.!?\\n]|\\.(?=\\d))*(?:[.!?](?!\\d))*[ \\t]*', 'g'), '');   /* 10/12/2026 (Igor, programador): ponto do milhar */ if (sem === t || sem.trim().length < 8) break; t = sem.trimEnd(); if (!/\?/.test(t)) t += ' Qual dia da semana fica melhor pra ti?'; log('revisor: dia que já passou tirado', f.telefone || f.jid, mm[1]); } } catch (e) { }
     t = tiraCorrecao(t);
     t = String(t).replace(/\s*\((?:sem diminutivo|regra\b|trocar por|troca por|nota interna|obs\.?:)[^)]{0,200}\)/gi, '');   // 10/12/2026 (Igor, programador): nota de revisão entre parênteses não vai ao cliente (caso Felipe Rocha)
+    t = tiraNotaInterna(t);   // 12/12/2026 (Igor, programador): nota "sem diminutivo: ..." solta (sem parênteses) também não vai ao cliente (caso Duda)
     try { if (!/📋/.test(t)) { const im = imovelDaConversa(f.jid); if (im && Date.now() - im.ts < 20 * 864e5) { const sem = tiraObraDePronto(t, im.pasta); if (sem !== t) { t = sem; log('revisor: imóvel pronto/até 3 meses dito como obra, frase tirada', f.telefone || f.jid, im.pasta); } } } } catch (e) { }   // 10/12/2026 (Igor, programador): casos Louise, Cleber, Feh
     try { t = aplicarTravas(f, t); } catch (e) { }   // 10/12/2026 (Igor, programador): travas do gerente rodam também em retomada e follow-up; o retorno do servidor é lido depois delas
     try { if (!f.rotina && !(estado.retornos || {})[f.jid] && !(estado.visitas || {})[f.jid] && !/\b(?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|mes que vem|proximo mes|ano que vem|\d+ (?:dias|meses|semanas))\b/.test(semAcento(falaRecenteCliente(f.jid)).toLowerCase())) { const q = retornoDaFrase(t);   /* 10/12/2026 (Igor, programador): cliente deu prazo longo (mês): o retorno é o do agendar_retorno, não o de amanhã (caso Angii) */ if (q) { estado.retornos = estado.retornos || {}; estado.retornos[f.jid] = { q, assunto: 'Retorno marcado pelo servidor: ela disse "' + String(t).replace(/\s+/g, ' ').slice(0, 140) + '"', criado: Date.now(), auto: true }; salvarEstado(); log('revisor: retorno marcado pelo servidor', f.telefone || f.jid, q); } } } catch (e) { }
@@ -4130,8 +4133,10 @@ async function fuEnviar(x) {   // devolve 'enviado', 'cancelado' ou 'erro'
   // Mensagem não entregue (17/11/2026): as últimas mensagens para este número ficaram só com um tique por 2 dias ou mais. Pode ter bloqueado, trocado de número ou estar sem WhatsApp: não gasta envio.
   { const dse = semEntregaDias(jid); if (dse) return fim('cancelado', 'as últimas mensagens não foram entregues há ' + dse + ' dias (pode ter bloqueado ou trocado de número)'); }
   if (lerBloqueados().has(num) || (estado.equipe || []).includes(x.tel8) || ehDono(num)) return fim('cancelado', 'número bloqueado para a assistente');
-  const texto = semDiminutivo(String(x.mensagem || '').trim()); if (!texto) return fim('erro', 'mensagem vazia');
+  const texto = tiraNotaInterna(semDiminutivo(String(x.mensagem || '').trim())); if (!texto) return fim('erro', 'mensagem vazia');   // 12/12/2026 (Igor, programador): sem nota interna
   { const pr = problemaNoRascunho(texto); if (pr) return fim('erro', pr); }
+  // 12/12/2026 (Igor, programador): caso Mara / Rio Negro: follow-up preparado antes da ficha mudar saiu com a entrega antiga. Na hora de enviar confere de novo com a ficha de hoje; se não bate, volta para a IA refazer
+  if (x.imovel) { try { const pzE = acharPasta(String(x.imovel)); const cfE = pzE ? fuConfereFicha(texto, pzE, x.tel8 || String(x.tel || '').replace(/\D/g, '').slice(-8)) : ''; if (cfE) { Object.assign(x, { status: 'fila', tent: 1, erro: cfE, aprovadoEm: 0, mensagem: '' }); salvarFu(); log('follow-up: não bate com a ficha de hoje, volta para refazer', x.tel, cfE); return 'cancelado'; } } catch (e) { } }
   if (!chats[jid]) {   // nunca conversou neste WhatsApp: confere se o número tem WhatsApp
     try { const [r] = await sock.onWhatsApp(num); if (!r || !r.exists) return fim('erro', 'esse número não tem WhatsApp'); if (r.jid) jid = acharJid(r.jid); } catch (e) { return 'erro'; }
   }
@@ -4143,6 +4148,8 @@ async function fuEnviar(x) {   // devolve 'enviado', 'cancelado' ou 'erro'
     try {
       let fala = await claudeTexto('Reescreva a mensagem de WhatsApp abaixo como a fala de um áudio curto do Djhonata, corretor da Euro Consultoria em Joinville. Mesmo conteúdo e mesma pergunta final, sem acrescentar nenhuma informação nova. Jeito de falar dele: "tu", "ó", "né", "tá?", frases curtas, comece chamando a pessoa pelo primeiro nome se a mensagem tiver o nome. Escreva como se fala: sem emojis, links ou siglas (diga "Fundo de Garantia", não "FGTS"), valores por extenso ("quarenta e quatro mil"). No máximo 80 palavras. Devolva só a fala.', texto, 600);
       fala = String(fala || '').replace(/\[\[\s*\/?\s*tts\s*:?|\]\]/gi, '').trim();
+      fala = tiraNotaInterna(fala);   // 12/12/2026 (Igor, programador)
+      try { const pzA = x.pastaOferta || (x.imovel ? acharPasta(String(x.imovel)) : ''); if (fala && pzA && fuConfereFicha(fala, pzA, x.tel8 || '')) { log('teste-audio: fala do follow-up não bate com a ficha (entrega/quartos/bairro), vai texto', x.tel); fala = ''; } } catch (e) { }   // 12/12/2026 (Igor, programador): caso Mara, áudio com mês de entrega errado
       if (fala) { const ra = await enviarAudio(jid, fala, 'voce', { followup: true }); if (ra === 'barrado') return fim('erro', 'envio barrado pelo freio de segurança'); foiAudio = ra === true; }
     } catch (e) { log('teste-audio: follow-up em áudio falhou, vai texto', e.message); }
   }
