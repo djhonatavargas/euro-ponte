@@ -1563,6 +1563,7 @@ const ETQ_PROIBIDA = /j[aá]\s*comprou|desist|comprou com outro|corretor|constru
 function proibidoResponder(jid, tel) {
   const t8 = tel8De(jid, tel); if (t8.length === 8 && t8 === String(DONO).replace(/\D/g, '').slice(-8)) return '';
   const e = etiquetasDe(jid).find(x => ETQ_PROIBIDA.test(String(x.nome || ''))); if (e) return 'etiqueta ' + e.nome;
+  if (ehFamilia(jid, t8)) return 'família (grupo)';   // 13/12/2026 (Djhonata): parente dos grupos da família é contato pessoal
   if (t8.length !== 8) return '';
   if ((estado.compradores || []).includes(t8)) return 'comprador';
   if ((estado.equipe || []).includes(t8)) return 'corretor Euro';
@@ -2563,7 +2564,7 @@ async function aoReceber(m, tipoUpsert) {
     const disseQueComprou = /j[aá]\s+(comprei|compramos|fechei|fechamos)\b.{0,60}\b(com\s+(vc|voc[eê]|voc[eê]s|vcs|tu|ti|o\s+djhonata|o\s+vargas|a\s+euro))/i.test(texto || '');
     // etiqueta "Já comprou" ou "Desistiu / comprou com outro" no WhatsApp, ou card do CRM em Negócio fechado/Desistiu: vale na hora, sem esperar a trava do CRM
     const motivoProib = proibidoResponder(jid, telefone), etqComprou = !!motivoProib;
-    if (motivoProib && !salvoComprador && !disseQueComprou && !/comprou|comprador|fechado|desist/i.test(motivoProib)) { log('proibido responder (' + motivoProib + '), ignorado', telefone || jid); return; }   // corretor/construtor/pessoal: só ignora, sem aviso
+    if (motivoProib && !salvoComprador && !disseQueComprou && !/comprou|comprador|fechado|desist/i.test(motivoProib)) { log('proibido responder (' + motivoProib + '), ignorado', telefone || jid); if (/fam[ií]lia/.test(motivoProib) && sock && conectado && !etiquetando.rodando && !etiquetasDe(jid).some(e => /pessoa/i.test(String(e.nome || '')))) garantirEtiquetas().then(ids => definirEtiqueta(jid, 'pessoal', ids)).catch(() => { }); return; }   // corretor/construtor/pessoal: só ignora, sem aviso
     if (salvoComprador || disseQueComprou || etqComprou) {
       estado.pausas[jid] = Date.now() + 3650 * 864e5; filas.delete(jid);
       if (!estado.jaComprouAvisado) estado.jaComprouAvisado = {};
@@ -3652,6 +3653,7 @@ function rotinaPermitida(jid, tipo) {
   if (t8 && t8 === String(DONO).slice(-8) && !(estado.teste && estado.teste.ativo)) return false;
   if (t8 && [...lerBloqueados()].some(n => n.endsWith(t8))) return false;
   if (t8 && (estado.equipe || []).includes(t8)) return false;
+  if (ehFamilia(jid, t8)) return false;   // 13/12/2026: parente (grupo da família)
   const st = t8 ? (estado.crmStatus || {})[t8] || '' : '';
   if (['negociacao', 'fechado', 'pausado', 'desistiu', 'semperfil', 'sem_perfil', 'corretor', 'corretor_euro', 'construtor', 'pessoal'].includes(st)) return false;   // 24/11/2026: Sem perfil agora também não recebe nada automático
   if (st === 'perdido' && !pedido) return false;   // perdido é com o Djhonata; só sai o retorno que o próprio cliente pediu ou o que o Djhonata mandar
@@ -3958,7 +3960,7 @@ function fuVarrer() {   // pronto ou programado que ficou velho: o cliente escre
   for (const x of Object.values(fu)) {
     if (!['pronto', 'aprovado'].includes(x.status)) continue;
     { const m2 = semDiminutivo(x.mensagem || ''); if (m2 !== (x.mensagem || '')) { x.mensagem = m2; limpos++; } }   // 23/11/2026 (Djhonata): nada de diminutivo, nem nos textos já preparados
-    { const stc = (estado.crmStatus || {})[x.tel8]; if (['semperfil', 'desistiu', 'fechado', 'pausado', 'corretor', 'construtor', 'pessoal'].includes(stc)) { Object.assign(x, { status: 'cancelado', erro: 'o card está em ' + stc + ' no CRM: não recebe follow-up' }); n++; continue; } }
+    { const stc = ehFamilia('', x.tel8) ? 'pessoal' : (estado.crmStatus || {})[x.tel8]; if (['semperfil', 'desistiu', 'fechado', 'pausado', 'corretor', 'construtor', 'pessoal'].includes(stc)) { Object.assign(x, { status: 'cancelado', erro: 'o card está em ' + stc + ' no CRM: não recebe follow-up' }); n++; continue; } }
     const t0 = x.geradoEm || x.criadoEm || 0, u = fuUltima(x); if (!u.em || u.em <= t0 + 1000 || u.autor === 'followup') continue;
     if (u.autor === 'cliente') Object.assign(x, { status: 'cancelado', erro: 'o cliente escreveu em ' + quandoFoi(u.em) + ' (a conversa continua no atendimento)' });
     else if (Date.now() - u.em < 7 * 864e5) Object.assign(x, { status: 'cancelado', erro: 'você já mandou mensagem em ' + quandoFoi(u.em) + ' (pendência, oportunidade ou conversa): não sai para não repetir. Use Atualizar depois de 7 dias' });
@@ -4229,7 +4231,7 @@ async function fuEnviar(x) {   // devolve 'enviado', 'cancelado' ou 'erro'
   { const rt = (estado.retornos || {})[jid]; if (rt && quandoMs(rt.q) > Date.now() - 6 * 3600e3) return fim('cancelado', 'o cliente pediu para ser chamado ' + descreverQuando(rt.q) + ': a assistente chama nesse dia'); }   // 24/11/2026
   // Mensagem não entregue (17/11/2026): as últimas mensagens para este número ficaram só com um tique por 2 dias ou mais. Pode ter bloqueado, trocado de número ou estar sem WhatsApp: não gasta envio.
   { const dse = semEntregaDias(jid); if (dse) return fim('cancelado', 'as últimas mensagens não foram entregues há ' + dse + ' dias (pode ter bloqueado ou trocado de número)'); }
-  if (lerBloqueados().has(num) || (estado.equipe || []).includes(x.tel8) || ehDono(num)) return fim('cancelado', 'número bloqueado para a assistente');
+  if (lerBloqueados().has(num) || (estado.equipe || []).includes(x.tel8) || ehFamilia('', x.tel8) || ehDono(num)) return fim('cancelado', 'número bloqueado para a assistente');
   let texto = tiraNotaInterna(semDiminutivo(String(x.mensagem || '').trim())); if (!texto) return fim('erro', 'mensagem vazia');
   try { texto = aplicarTravas({ jid, nome: x.nome || '', telefone: num }, texto); if (!texto) return fim('erro', 'mensagem vazia depois das travas'); } catch (e) { }   // 13/12/2026 (Igor, programador): follow-up da fila também passa pelas travas do gerente (teste perfil 10: "seu marido")   // 12/12/2026 (Igor, programador): sem nota interna
   { const pr = problemaNoRascunho(texto); if (pr) return fim('erro', pr); }
@@ -4519,6 +4521,7 @@ function catArquivoBase(jid) {
   if (t && (estado.equipe || []).includes(t)) return 'corretor';
   const s = t ? (estado.crmStatus || {})[t] || '' : '';
   if (['visita', 'negociacao', 'novo'].includes(s)) return '';
+  if (ehFamilia(jid, t)) return 'pessoal';   // 13/12/2026: parente (grupo da família)
   if (s === 'atendimento') return (!uc || agora - uc > 7 * 864e5) ? 'perdido' : '';   // em atendimento mas 7 dias sem o cliente falar = perdido (regra dos 7 dias)
   if (s === 'fechado' || s === 'desistiu') return 'comprou';
   if (['corretor', 'corretor_euro', 'construtor', 'pessoal'].includes(s)) return s === 'corretor_euro' ? 'corretor' : s;
@@ -5077,7 +5080,7 @@ async function classificarTudo(compradores, refazer, crm = {}) {
   for (const k of ['corretor', 'construtor', 'pessoal']) for (const t of (crm[k] || [])) { const x = tel8(t); if (x.length === 8) st[x] = k; }
   const SETE = 7 * 864e5, agora = Date.now();
   // 02/12/2026 (Djhonata): conversa arquivada também entra quando é de quem já comprou, corretor, construtor ou pessoal (tem que ter etiqueta)
-  const lista = Object.keys(chats).filter(j => { if (!chats[j].arquivado) return true; const tx = tel8(chats[j].telefone || pnDe(j).split('@')[0]); return tx.length === 8 && (comp.has(tx) || ['fechado', 'corretor', 'construtor', 'pessoal'].includes(st[tx]) || (estado.equipe || []).includes(tx)); }).sort((a, b) => (chats[b].ult || 0) - (chats[a].ult || 0));
+  const lista = Object.keys(chats).filter(j => { if (!chats[j].arquivado) return true; const tx = tel8(chats[j].telefone || pnDe(j).split('@')[0]); return tx.length === 8 && (comp.has(tx) || ['fechado', 'corretor', 'construtor', 'pessoal'].includes(st[tx]) || (estado.equipe || []).includes(tx) || ehFamilia(j, tx)); }).sort((a, b) => (chats[b].ult || 0) - (chats[a].ult || 0));
   Object.assign(classif, { rodando: true, feitos: 0, total: lista.length, erro: '' });
   const paraIA = [];
   const marca = (jid, cat, motivo) => { estado.classes[jid] = { cat, motivo }; };
@@ -5088,6 +5091,7 @@ async function classificarTudo(compradores, refazer, crm = {}) {
       const uc = ultCli(jid); const recente = uc && agora - uc < SETE;
       const s = t.length === 8 ? st[t] : '';
       if (t.length === 8 && (estado.equipe || []).includes(t)) marca(jid, 'corretor', 'corretor da Euro (grupo)');
+      else if (ehFamilia(jid, t)) marca(jid, 'pessoal', 'família (grupo)');
       else if (etqs.some(n => /import/.test(n))) marca(jid, 'cliente', 'etiqueta Importante');
       else if (etqs.some(n => /finaliz|pago|comprou|vendid/.test(n))) marca(jid, 'comprou', 'etiqueta ' + etqs.find(n => /finaliz|pago|comprou|vendid/.test(n)));
       else if (etqs.some(n => /capta|constru/.test(n))) marca(jid, 'construtor', 'etiqueta ' + etqs.find(n => /capta|constru/.test(n)));
@@ -5184,6 +5188,47 @@ async function lerEquipe() {     // participantes do grupo "Euro Imobiliária" =
     log('equipe Euro:', estado.equipe.length, 'corretores no grupo', g.subject);
   } catch (e) { log('ler equipe', e.message); }
 }
+// 13/12/2026 (Djhonata): quem participa dos grupos da família é CONTATO PESSOAL: etiqueta de pessoal, a assistente nunca responde,
+// nada automático sai (retomada, follow-up, oferta) e a conversa segue as regras de arquivo dos pessoais. Os grupos são escolhidos pelo painel (acao "grupos").
+function ehFamilia(jid, t8) {
+  const f = estado.familia; if (!f) return false;
+  t8 = String(t8 || '').replace(/\D/g, '').slice(-8);
+  if (t8.length === 8 && (f.tels || []).includes(t8)) return true;
+  return !!(jid && (f.lids || []).includes(String(jid).replace(/:\d+@/, '@')));
+}
+function participantesDoGrupo(g) {   // [{lid, pn, t8}], sem o Djhonata (número pessoal) e sem o próprio número da Euro
+  const limpo = (x) => String(x || '').replace(/:\d+@/, '@');
+  const eu = limpo(sock && sock.user && sock.user.id).split('@')[0].replace(/\D/g, '') || String(meuNumero || '').replace(/\D/g, ''), euLid = limpo(sock && sock.user && sock.user.lid);
+  const dono8 = String(DONO).replace(/\D/g, '').slice(-8), out = [];
+  for (const p of (g && g.participants) || []) {
+    let pn = limpo([p.phoneNumber, p.jid, p.id].find(x => String(x || '').endsWith('@s.whatsapp.net')) || '');
+    const lid = limpo([p.lid, p.id].find(x => String(x || '').endsWith('@lid')) || '');
+    if (!pn && lid) pn = lidPn[lid] || '';
+    if (lid && pn) ligarLid(lid, pn);
+    const num = pn.split('@')[0].replace(/\D/g, ''), t8 = num.length >= 8 ? num.slice(-8) : '';
+    if (num && (num === eu || t8 === dono8 || ehDono(pn))) continue;
+    if (lid && euLid && lid === euLid) continue;
+    if (!pn && !lid) continue;
+    out.push({ lid, pn, t8 });
+  }
+  return out;
+}
+async function lerFamilia() {   // refaz a lista de parentes pelos grupos marcados; se a leitura falhar, a lista anterior fica
+  const f = estado.familia; if (!f || !(f.grupos || []).length || !sock || !conectado) return f || null;
+  try {
+    const grupos = await sock.groupFetchAllParticipating();
+    const tels = new Set(), lids = new Set(); let achados = 0;
+    for (const gr of f.grupos) {
+      const g = (grupos || {})[gr.id]; if (!g) continue;
+      achados++; gr.nome = String(g.subject || gr.nome || '');
+      for (const x of participantesDoGrupo(g)) { if (x.t8) tels.add(x.t8); if (x.lid) lids.add(x.lid); }
+    }
+    if (!achados) { log('família: nenhum dos grupos marcados foi encontrado; a lista anterior fica'); return f; }
+    f.tels = [...tels]; f.lids = [...lids]; f.em = Date.now(); salvarEstado();
+    log('família:', f.tels.length, 'telefones e', f.lids.length, 'contatos em', achados, 'grupos');
+  } catch (e) { log('ler família', e.message); }
+  return f;
+}
 function catEtiqueta(jid) {    // status do CRM manda; sem CRM, usa a organização (comprou -> fechado, cliente -> atendimento)
   const t = String((chats[jid] || {}).telefone || pnDe(jid).split('@')[0] || '').replace(/\D/g, '').slice(-8);
   const st = (estado.crmStatus || {})[t] || '';
@@ -5191,6 +5236,7 @@ function catEtiqueta(jid) {    // status do CRM manda; sem CRM, usa a organizaç
   // 26/11/2026 (Djhonata): quem estava em "Corretor 1" ou "Corretor 2" (e não é da Euro) é corretor parceiro; fica guardado mesmo depois que a etiqueta antiga sai
   if ((etq.chats[jid] || []).some(id => /^corretor\s*\d+$/i.test(String((etq.labels[id] || {}).nome || '').trim())) && !(estado.parceiros || {})[jid]) { (estado.parceiros = estado.parceiros || {})[jid] = Date.now(); salvarEstado(); }
   if ((estado.parceiros || {})[jid]) return 'corretor';
+  if (ehFamilia(jid, t) && !['fechado', 'negociacao', 'visita', 'novo'].includes(st)) return 'pessoal';   // 13/12/2026 (Djhonata): parente dos grupos da família
   if (CATS_ETQ.some(c => c.cat === st)) return st;
   const cl = (estado.classes || {})[jid]; const cat = cl ? cl.cat : '';
   return { comprou: 'fechado', cliente: 'atendimento', duvida: 'atendimento', perdido: 'perdido', corretor: 'corretor', construtor: 'construtor', pessoal: 'pessoal' }[cat] || '';
@@ -5222,7 +5268,7 @@ const etiquetando = { rodando: false, feitos: 0, total: 0 };
 const meusRotulos = new Map();   // trocas de etiqueta feitas pela ponte (para não confundir com as feitas no celular)
 async function etiquetarTudo() {
   if (etiquetando.rodando || !sock || !conectado) return;
-  await lerEquipe();
+  await lerEquipe(); await lerFamilia();
   const ids = await garantirEtiquetas();
   // 26/11/2026: também os contatos que só têm etiqueta (sem conversa guardada no servidor), para "Corretor 1/2" virar "Corretor parceiro"
   const comEtq = Object.keys(etq.chats).filter(j => jidValido(j) && !chats[j] && (etq.chats[j] || []).some(id => /^corretor\s*\d+$/i.test(String((etq.labels[id] || {}).nome || '').trim())));
@@ -5937,6 +5983,29 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           estado.eventosOk = [...new Set([...(estado.eventosOk || []), ...ids])].slice(-2000); salvarEstado();
           return json(res, { ok: true });
         }
+        else if (ac === 'grupos') {   // 13/12/2026: grupos do WhatsApp. Sem texto: lista os grupos. {"id": "<grupo>"}: participantes. on = true com {"familia": ["<id>", ...]}: define os grupos da família
+          if (!sock || !conectado) return json(res, { erro: 'WhatsApp desconectado' }, 409);
+          let p = {}; try { p = JSON.parse(b.texto || '{}') || {}; } catch (e) { }
+          const grupos = (await sock.groupFetchAllParticipating()) || {};
+          if (b.on === true && Array.isArray(p.familia)) {
+            const ids = [...new Set(p.familia.map(String))].filter(id => grupos[id]);
+            estado.familia = { grupos: ids.map(id => ({ id, nome: String(grupos[id].subject || '') })), tels: [], lids: [], em: 0 }; salvarEstado();
+            const f = (await lerFamilia()) || estado.familia;
+            log('família: grupos definidos pelo painel', ids.length);
+            if (ids.length && p.etiquetar !== false) etiquetarTudo().catch(e => log('etiquetar', e.message));   // em segundo plano
+            return json(res, { ok: true, grupos: f.grupos, telefones: (f.tels || []).length, contatos: (f.lids || []).length, naoAchados: p.familia.map(String).filter(id => !grupos[id]) });
+          }
+          if (p.id) {
+            const g = grupos[String(p.id)]; if (!g) return json(res, { erro: 'grupo não encontrado' }, 404);
+            const itens = participantesDoGrupo(g).map(x => {
+              const jid = (x.lid && chats[x.lid]) ? x.lid : (x.pn ? acharJid(x.pn) : x.lid), c = chats[jid] || {};
+              return { tel8: x.t8, nome: c.nome || contatos[x.lid] || contatos[x.pn] || '', conversa: !!chats[jid], ult: c.ult || 0, arquivada: !!c.arquivado, etiquetas: jid ? etiquetasDe(jid).map(e => e.nome) : [], crm: x.t8 ? (estado.crmStatus || {})[x.t8] || '' : '', equipe: !!(x.t8 && (estado.equipe || []).includes(x.t8)), familia: ehFamilia(jid, x.t8) };
+            });
+            return json(res, { ok: true, id: g.id, nome: String(g.subject || ''), total: itens.length, itens });
+          }
+          const fam = new Set(((estado.familia || {}).grupos || []).map(x => x.id));
+          return json(res, { ok: true, familia: [...fam], telefones: ((estado.familia || {}).tels || []).length, grupos: Object.values(grupos).map(g => ({ id: g.id, nome: String(g.subject || ''), n: (g.participants || []).length, familia: fam.has(g.id) })).sort((a, z) => a.nome.localeCompare(z.nome)) });
+        }
         else if (ac === 'etiqueta') {
           if (!sock || !conectado) return json(res, { erro: 'WhatsApp desconectado' }, 409);
           const id = String(b.texto || ''); if (!jidValido(jid) || !etq.labels[id]) return json(res, { erro: 'etiqueta ou conversa inválida' }, 400);
@@ -6156,7 +6225,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
         else if (ac === 'diag') {
           const lids = Object.keys(chats).filter(j => j.endsWith('@lid'));
           let bl = ''; try { bl = fs.readFileSync(path.join(DADOS, 'baileys.log'), 'utf8').split('\n').slice(-25).map(l => { try { const o = JSON.parse(l); return (o.msg || '') + ' ' + JSON.stringify(o.err ? o.err.message : (o.error || '')).slice(0, 200); } catch (e) { return l.slice(0, 200); } }).join('\n'); } catch (e) { }
-          return json(res, { baileys: bl, etiquetas: etq.labels, equipe: estado.equipe || [], etiquetando, temAddLabel: !!(sock && typeof sock.addLabel === 'function'), chats: Object.keys(chats).length, lids: lids.length, lidsComTelefone: lids.filter(j => lidPn[j] || chats[j].telefone).length, mapa: Object.keys(lidPn).length, contatos: Object.keys(contatos).length, temLidMapping: !!(sock && sock.signalRepository && sock.signalRepository.lidMapping) });
+          return json(res, { baileys: bl, etiquetas: etq.labels, equipe: estado.equipe || [], familia: ((estado.familia || {}).tels || []).length, familiaGrupos: ((estado.familia || {}).grupos || []).map(g => g.nome), etiquetando, temAddLabel: !!(sock && typeof sock.addLabel === 'function'), chats: Object.keys(chats).length, lids: lids.length, lidsComTelefone: lids.filter(j => lidPn[j] || chats[j].telefone).length, mapa: Object.keys(lidPn).length, contatos: Object.keys(contatos).length, temLidMapping: !!(sock && sock.signalRepository && sock.signalRepository.lidMapping) });
         }
         else if (ac === 'avisos') {   // dúvidas de clientes que a assistente anotou para o Djhonata responder (não foram para o celular dele)
           return json(res, { ok: true, avisos: (estado.avisos || []).filter(a => a.tipo === 'duvida' && !a.feito).slice(-40).reverse() });
