@@ -300,6 +300,9 @@ function ofertaFiltrada(t, f) {
 }
 // 12/12/2026 (Bia no Sonnet): as regras fixas ficam 1 hora no cache da IA. A escrita custa 2x a entrada (uns US$ 0,34 no Sonnet), mas deixa de se repetir a cada pausa de 5 minutos entre mensagens; a leitura renova o prazo sem custo.
 // Se a API recusar o prazo de 1 hora, o servidor volta sozinho ao de 5 minutos (estado.cache1h = false).
+// 13/12/2026 (Igor, programador): falas da conversa em curso (atendimento real e ensaio) para as travas do simular_fluxo
+function falasDaConversa(ctx) { const out = { cli: [], ia: [] }; for (const m of (ctx.msgsRef || [])) for (const b of (m.content || [])) { if (!b || b.type !== 'text') continue; const t = String(b.text || ''); if (m.role === 'user') { if (!/^\s*\[ROTINA AUTOM/i.test(t)) out.cli.push(t); } else out.ia.push(t); } return out; }
+function ultimaFalaCliente(ctx) { if (!Array.isArray(ctx.msgsRef)) return null; for (let i = ctx.msgsRef.length - 1; i >= 0; i--) { const m = ctx.msgsRef[i]; if (m.role !== 'user') continue; const tx = (m.content || []).filter(b => b && b.type === 'text'); if (tx.length) return String(tx[tx.length - 1].text || ''); } return ''; }
 function cacheFixo() { return estado.cache1h === false ? { type: 'ephemeral' } : { type: 'ephemeral', ttl: '1h' }; }
 function sistema(ctx) {
   if (ctx.dono && !(estado.teste && estado.teste.ativo)) return sistemaDono(ctx);
@@ -985,6 +988,8 @@ async function executar(nome, entrada, ctx) {
     if (nome === 'simular_fluxo') {
       // 10/12/2026 (Igor, programador): ficha sem data de entrega (caso Ivanilde, ref 745): não inventar "na planta" nem "pronto"
       if (!entrada.__semEnt) { const pz = acharPasta(String(entrada.imovel || '')); if (pz) { const fz = dadosDaFicha(pz); if (fz.preco && !fz.entrega && !fz.pronto) { const rr = await executar(nome, Object.assign({}, entrada, { __semEnt: 1 }), ctx); return 'ENTREGA NÃO INFORMADA NA FICHA deste imóvel: NÃO diga que é na planta, em construção nem que está pronto, e NÃO fale de parcelas até a entrega; use só a conta abaixo e, se perguntarem a entrega, diga que confirma a data. ' + rr; } } }
+      // 13/12/2026 (Igor, programador): teste perfil 1: pós-chaves que o cliente não pediu (imóvel em obra) não entra na conta. Vale quando o cliente falou de chaves/entrega/pós ou a última fala nossa propôs o pós-chaves
+      try { if (!ctx.dono && Number(entrada.pos_chaves) > 0 && Array.isArray(ctx.msgsRef)) { const pzP = acharPasta(String(entrada.imovel || '')); if (pzP && !obraVsPronto(pzP)) { const fl = falasDaConversa(ctx); if (!fl.cli.some(t => /chave|entrega|n[ãa]o (?:consigo|d[áa]|tenho)/i.test(t)) && !/p[óo]s-?\s?chaves|depois das chaves|depois da entrega/i.test(fl.ia.slice(-2).join(' '))) { entrada = Object.assign({}, entrada); delete entrada.pos_chaves; log('simulação: pós-chaves não pedido, tirado', ctx.telefone || ctx.jid); } } } } catch (e) { }
       const r = simularFluxo(entrada);
       if (r.erro) return r.erro;
       try { if (!ctx.dono && ctx.jid && r.pasta) { estado.sim = estado.sim || {}; const mu = estado.sim[ctx.jid] || (estado.sim[ctx.jid] = { blocos: {} }); mu.ult = r.pasta; mu.ultEm = Date.now(); mu.em = Date.now(); } } catch (e) { }   // 10/12/2026 (Igor, programador): imóvel da conversa
@@ -1003,7 +1008,11 @@ async function executar(nome, entrada, ctx) {
       // 27/11/2026 (Djhonata): antes da primeira conta, perguntar quanto paga de aluguel (para comparar com a parcela), uma vez por conversa
       try { if (!ctx.dono && (Number(entrada.sinal) || 0) > 0 && !ctx.perguntouAluguel && !lerEsp(ctx.jid).some(m => m.autor === 'cliente' && /alugu|moro com (meus|minha|os|a )|casa (própria|da minha|dos meus)/i.test(String(m.texto || '')))) { ctx.perguntouAluguel = 1; return 'AINDA NÃO MANDE O BLOCO (regra PERGUNTE O ALUGUEL ANTES DA CONTA, Djhonata 27/11/2026): se ele perguntou a parcela, responda numa linha que a entrada parcelada fica num valor por mês perto ou abaixo do aluguel, sem dizer número (o valor certo vai no bloco da simulação logo depois; nunca diga R$ 1.500 se ainda não viu o bloco), e na mesma mensagem pergunte: "E hoje tu paga aluguel ou mora com a família?". (se ele já disse que mora com os pais ou em casa própria, não pergunte: use a dor de sair de casa e siga). Nunca fuja da pergunta dele. Quando ele responder, chame simular_fluxo de novo com os mesmos valores; se o aluguel dele for menor que R$ 1.500, mande também parcela = o aluguel dele, para a parcela ficar igual ao que ele já paga. Na linha antes do bloco diga isso: "Dá pra deixar em R$ 1.300 por mês, igual ao aluguel de vocês hoje, e quando a casa ficar pronta o aluguel acaba."'; } } catch (e) { }
       // 28/11/2026 (Djhonata, teste da Tainara): entrada pequena = depois da dor do aluguel e do imóvel, convida para ver a conta no escritório com o cônjuge (uma vez por conversa; se ele insistir nos números, a próxima chamada manda o bloco)
-      try { const temE = (Number(entrada.sinal) || 0) + (Number(entrada.fgts) || 0) + (Number(entrada.carro) || 0); if (!ctx.dono && temE > 0 && r.entrada && temE < 0.6 * r.entrada && !ctx.conviteAntesConta) { ctx.conviteAntesConta = 1; return `NÃO MANDE O BLOCO AGORA (regra CONVIDAR ANTES DA CONTA, Djhonata 28/11/2026): o cliente tem ${brl(temE)} e a entrada deste é ${brl(r.entrada)}; mandar a conta inteira pelo WhatsApp assusta e ele some. Em 2 ou 3 linhas curtas: (1) se ainda não usou, a dor do aluguel ("são uns R$ X por ano que vão embora"); (2) que dá para fechar a conta com o que ele tem, ajustando prazo e parcelas (nunca conte subsídio antes da aprovação da Caixa), e que isso a gente monta junto no escritório, com o cônjuge, se ele tiver (se ele disse que é sozinho, não fale de cônjuge); (3) se ele já disse o dia ou o horário que pode, dois horários livres dentro disso (consulte agenda_visita); se não disse, pergunte numa linha: \"Que dia fica melhor pra ti, sábado de manhã ou algum dia depois do trabalho?\" (regra PERGUNTE O DIA ANTES DOS HORÁRIOS, Djhonata 30/11/2026). Não diga valores de parcela que você não calculou. Se ele insistir em ver os números antes, chame simular_fluxo de novo e aí mande o bloco.${temE < 0.5 * r.entrada ? ` (4) O que ele tem não chega à metade da entrada deste (Djhonata, 04/12/2026): no lugar do (2), diga numa linha que neste a entrada fica pesada agora e ofereça, como PRIMEIRO PASSO, um imóvel REAL mais barato cuja entrada cabe (confira com ler_ficha e simular_fluxo antes; respeite bairro e quartos quando der; mande o vídeo dele), e convide do mesmo jeito.` : ''}`; } } catch (e) { }
+      try { const temE = (Number(entrada.sinal) || 0) + (Number(entrada.fgts) || 0) + (Number(entrada.carro) || 0); if (!ctx.dono && temE > 0 && r.entrada && temE < 0.6 * r.entrada) {   // 13/12/2026 (Igor, programador): teste perfil 1 (Bruna/Alira): a 2ª chamada no mesmo turno, com parcela/renda/pós-chaves que a cliente não pediu, soltava o bloco. Agora a trava vale uma vez por conversa e só solta quando o cliente pede os números depois do convite
+        const msC = (estado.sim || {})[ctx.jid], jaConv = !!ctx.conviteAntesConta || !!(msC && msC.conviteEm && Date.now() - msC.conviteEm < 20 * 864e5), ultC = ultimaFalaCliente(ctx);
+        const pediuNum = ultC === null || (!ctx.rotina && !/\[ROTINA AUTOM/i.test(ultC) && /n[uú]meros?|\ba conta\b|\bconta\b|valores|simula|parcela|fluxo|calcul|por m[eê]s|quanto (?:fica|vai ficar|d[aá]|seria|pago|eu pago)|me (?:manda|mostra|passa)/i.test(ultC));
+        if (jaConv) { if (ctx.conviteTurno === ultC || !pediuNum) return 'AINDA NÃO MANDE O BLOCO (regra CONVIDAR ANTES DA CONTA, Djhonata 28/11/2026): o cliente não pediu para ver os números depois do convite. Siga com o convite, sem o bloco e sem mudar parcela, renda ou pós-chaves por conta própria. Só chame simular_fluxo de novo quando ele insistir em ver a conta.'; }
+        else { ctx.conviteAntesConta = 1; ctx.conviteTurno = ultC; try { if (ctx.jid) { estado.sim = estado.sim || {}; (estado.sim[ctx.jid] || (estado.sim[ctx.jid] = { blocos: {} })).conviteEm = Date.now(); } } catch (e) { } return `NÃO MANDE O BLOCO AGORA (regra CONVIDAR ANTES DA CONTA, Djhonata 28/11/2026): o cliente tem ${brl(temE)} e a entrada deste é ${brl(r.entrada)}; mandar a conta inteira pelo WhatsApp assusta e ele some. Em 2 ou 3 linhas curtas: (1) se ainda não usou, a dor do aluguel ("são uns R$ X por ano que vão embora"); (2) que dá para fechar a conta com o que ele tem, ajustando prazo e parcelas (nunca conte subsídio antes da aprovação da Caixa), e que isso a gente monta junto no escritório, com o cônjuge, se ele tiver (se ele disse que é sozinho, não fale de cônjuge); (3) se ele já disse o dia ou o horário que pode, dois horários livres dentro disso (consulte agenda_visita); se não disse, pergunte numa linha: \"Que dia fica melhor pra ti, sábado de manhã ou algum dia depois do trabalho?\" (regra PERGUNTE O DIA ANTES DOS HORÁRIOS, Djhonata 30/11/2026). Não diga valores de parcela que você não calculou. Se ele insistir em ver os números antes, chame simular_fluxo de novo e aí mande o bloco.${temE < 0.5 * r.entrada ? ` (4) O que ele tem não chega à metade da entrada deste (Djhonata, 04/12/2026): no lugar do (2), diga numa linha que neste a entrada fica pesada agora e ofereça, como PRIMEIRO PASSO, um imóvel REAL mais barato cuja entrada cabe (confira com ler_ficha e simular_fluxo antes; respeite bairro e quartos quando der; mande o vídeo dele), e convide do mesmo jeito.` : ''}`; } } } catch (e) { }
       ctx.notas.push('[simulação montada: ' + r.resumo + ']');
       log('simulação', ctx.telefone || ctx.jid, r.resumo);
       // Memória da simulação nesta conversa (12/11/2026): o bloco completo vai UMA vez por imóvel; depois dele, uma pergunta aberta (13/11/2026) e, nos ajustes, uma pergunta por vez.
@@ -2237,19 +2246,20 @@ function tiraEco(f, t) {
 // 08/12/2026 (Djhonata: gerente do atendimento): travas que o gerente liga pelo painel, sem mexer no código. Cada trava = {id, re, acao: 'tirar'|'trocar'|'avisar', por, substituto, cliente (regex na última fala do cliente, opcional), on}.
 const TRAVAS_ARQ = path.join(DADOS, 'travas-gerente.json');
 let travasGerente = lerJson(TRAVAS_ARQ, { lista: [] });
-function aplicarTravas(f, t) {
+function aplicarTravas(f, t, teste) {   // 13/12/2026 (Igor, programador): teste = ensaio (sem aviso, sem contar uso, sem gravar)
   for (const tv of (travasGerente.lista || [])) {
     try {
       if (!tv || tv.on === false || !tv.re) continue;
       if (!new RegExp(tv.re, 'i').test(t)) continue;
-      if (tv.cliente) { const uc = String(((lerEsp(f.jid).filter(m => m.autor === 'cliente').pop()) || {}).texto || ''); if (!new RegExp(tv.cliente, 'i').test(uc)) continue; }
+      if (tv.cliente) { const uc = typeof f.ultCli === 'string' ? f.ultCli : String(((lerEsp(f.jid).filter(m => m.autor === 'cliente').pop()) || {}).texto || ''); if (!new RegExp(tv.cliente, 'i').test(uc)) continue; }
       if (tv.acao === 'trocar') t = String(t).replace(new RegExp(tv.re, 'gi'), String(tv.por || ''));
       else if (tv.acao === 'tirar') { const sem = String(t).replace(new RegExp('(?:[^.!?\\n]|\\.(?=\\d))*(?:' + tv.re + ')(?:[^.!?\\n]|\\.(?=\\d))*(?:[.!?](?!\\d))*[ \\t]*', 'gi'), '').trim();   /* 10/12/2026 (Igor, programador): ponto do milhar não corta a frase */ t = sem.length >= 8 ? sem : String(tv.substituto || 'Me dá um minuto que eu confiro aqui e já te falo ✅'); }
+      if (teste) continue;
       if (tv.avisar || tv.acao === 'avisar') { estado.avisos = [...(estado.avisos || []), { id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), ts: Date.now(), jid: f.jid, nome: f.nome || '', telefone: f.telefone || '', texto: ('Trava do gerente "' + (tv.id || tv.re) + '": ' + String(tv.motivo || '')).slice(0, 600), tipo: 'duvida', auto: true }].slice(-80); salvarEstado(); }
       tv.vezes = (tv.vezes || 0) + 1; tv.ultima = Date.now(); log('trava do gerente', tv.id || tv.re, f.telefone || f.jid);
     } catch (e) { log('trava do gerente inválida', tv && tv.id, e.message); }
   }
-  try { gravarJson(TRAVAS_ARQ, travasGerente); } catch (e) { }
+  if (!teste) try { gravarJson(TRAVAS_ARQ, travasGerente); } catch (e) { }
   return t;
 }
 // 10/12/2026 (Igor, programador): imóvel pronto ou com entrega em até 3 meses é tratado como pronto (regra de 03/12/2026): sai a frase de obra/parcela até a entrega
@@ -2812,6 +2822,7 @@ async function rodarEnsaioCorpo(p, jid, ctx, ensaioOrig) {
   if (p.demanda === false) { ctx.semDemanda = true; ferr = FERRAMENTAS.filter(t => t.name !== 'ler_regra'); }   // 05/12/2026: o modo sob demanda está no ar; demanda:false testa o modo antigo (texto inteiro)
   else { ensaio.demanda = regrasDemandaLigado(ctx) || !!p.demanda; ctx.demanda = ensaio.demanda; if (p.demanda && !regrasDemandaLigado(ctx)) ctx.regrasAlt = Object.assign(ctx.regrasAlt || {}, { 'MELHORIAS-APROVADAS.md': indiceDemanda() }); if (!ctx.demanda) ferr = FERRAMENTAS.filter(t => t.name !== 'ler_regra'); }
   const system = sistema(ctx), messages = [];
+  ctx.msgsRef = messages;   // 13/12/2026 (Igor, programador): travas do simular_fluxo leem a conversa do ensaio
   // 12/12/2026 (Igor, programador): origem 'followup' (ou qualquer historico): mensagens anteriores (ex.: o follow-up do Rafa) antes da 1ª fala do cliente
   if (Array.isArray(p.historico) && p.historico.length) {
     for (const h of p.historico.slice(0, 30)) {
@@ -2871,7 +2882,7 @@ async function rodarEnsaioCorpo(p, jid, ctx, ensaioOrig) {
       messages.push({ role: 'assistant', content: (resp.content || []).length ? resp.content : [{ type: 'text', text: '(sem resposta)' }] });
       const resultados = [];
       for (const bl of resp.content || []) {
-        if (bl.type === 'text') { let t = tirarMarcacao(bl.text || ''); try { if (t && !/📋/.test(t)) t = revisorFixo(t, true).texto; } catch (e) { } if (t && !/^NO_REPLY\b/.test(t)) ensaio.saida.push({ autor: 'ia', texto: generoDoDono(t) }); }   // 27/11/2026: o ensaio passa pelos mesmos consertos fixos do revisor
+        if (bl.type === 'text') { let t = tirarMarcacao(bl.text || ''); try { if (t && !/📋/.test(t)) t = revisorFixo(t, true).texto; } catch (e) { } try { if (t) t = aplicarTravas({ jid, ultCli: ultimaFalaCliente(ctx) || '' }, t, true); } catch (e) { }   /* 13/12/2026 (Igor, programador): o ensaio aplica as travas do gerente igual ao atendimento real (teste perfil 10) */ if (t && !/^NO_REPLY\b/.test(t)) ensaio.saida.push({ autor: 'ia', texto: generoDoDono(t) }); }   // 27/11/2026: o ensaio passa pelos mesmos consertos fixos do revisor
         else if (bl.type === 'tool_use') {
           const r = await ensaioFerramenta(bl.name, bl.input || {}, ctx);
           ensaio.saida.push({ autor: 'ferramenta', texto: bl.name + ' ' + JSON.stringify(bl.input || {}).slice(0, 300) + ' => ' + String(r).slice(0, 400) });
@@ -3336,6 +3347,7 @@ async function responder(f) {
   const system = sistema(ctx);
   const tIniResp = Date.now();   // o que o cliente mandar depois disto chegou no meio da resposta
   const messages = montarMensagens(f.jid, f.imagens, f.rotina);
+  ctx.msgsRef = messages;   // 13/12/2026 (Igor, programador): travas do simular_fluxo leem a conversa
   const ferramentas = f.dono && !(estado.teste && estado.teste.ativo) ? [...FERRAMENTAS, FERRAMENTA_DONO, FERRAMENTA_PEDIDO] : FERRAMENTAS;
   if (!f.rotina) { try { await sock.sendPresenceUpdate('composing', f.jid); } catch (e) { } }
   const saida = [], textosIA = [], paradas = [];
@@ -4218,7 +4230,8 @@ async function fuEnviar(x) {   // devolve 'enviado', 'cancelado' ou 'erro'
   // Mensagem não entregue (17/11/2026): as últimas mensagens para este número ficaram só com um tique por 2 dias ou mais. Pode ter bloqueado, trocado de número ou estar sem WhatsApp: não gasta envio.
   { const dse = semEntregaDias(jid); if (dse) return fim('cancelado', 'as últimas mensagens não foram entregues há ' + dse + ' dias (pode ter bloqueado ou trocado de número)'); }
   if (lerBloqueados().has(num) || (estado.equipe || []).includes(x.tel8) || ehDono(num)) return fim('cancelado', 'número bloqueado para a assistente');
-  const texto = tiraNotaInterna(semDiminutivo(String(x.mensagem || '').trim())); if (!texto) return fim('erro', 'mensagem vazia');   // 12/12/2026 (Igor, programador): sem nota interna
+  let texto = tiraNotaInterna(semDiminutivo(String(x.mensagem || '').trim())); if (!texto) return fim('erro', 'mensagem vazia');
+  try { texto = aplicarTravas({ jid, nome: x.nome || '', telefone: num }, texto); if (!texto) return fim('erro', 'mensagem vazia depois das travas'); } catch (e) { }   // 13/12/2026 (Igor, programador): follow-up da fila também passa pelas travas do gerente (teste perfil 10: "seu marido")   // 12/12/2026 (Igor, programador): sem nota interna
   { const pr = problemaNoRascunho(texto); if (pr) return fim('erro', pr); }
   // 12/12/2026 (Igor, programador): caso Mara / Rio Negro: follow-up preparado antes da ficha mudar saiu com a entrega antiga. Na hora de enviar confere de novo com a ficha de hoje; se não bate, volta para a IA refazer
   if (x.imovel) { try { const pzE = acharPasta(String(x.imovel)); const cfE = pzE ? fuConfereFicha(texto, pzE, x.tel8 || String(x.tel || '').replace(/\D/g, '').slice(-8)) : ''; if (cfE) { Object.assign(x, { status: 'fila', tent: 1, erro: cfE, aprovadoEm: 0, mensagem: '' }); salvarFu(); log('follow-up: não bate com a ficha de hoje, volta para refazer', x.tel, cfE); return 'cancelado'; } } catch (e) { } }
@@ -5481,10 +5494,22 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           return json(res, { ok: true, pasta: pastaF, arquivo: arqF, caminho: pastaF + '/' + arqF, primeiraNaFicha: naFicha, bytes: bufF.length });
         } else if (ac === 'projeto_receber') {   // 26/11/2026 (Djhonata): projeto anexado no CRM (PDF ou imagem) vai para a pasta do imóvel; a assistente manda sozinha. texto = JSON { ref, pasta, nome, b64 }
           let pj = null; try { pj = JSON.parse(String(b.texto || '')); } catch (e) { }
-          if (!pj || typeof pj !== 'object' || !pj.b64) return json(res, { erro: 'mande texto = JSON { ref, pasta, nome, b64 }' }, 400);
+          if (!pj || typeof pj !== 'object' || !pj.b64) return json(res, { erro: 'mande texto = JSON { ref, pasta, nome, b64 } (arquivo grande: em partes, com id, parte, de)' }, 400);
           const pastaP = (/^\d{2,5}$/.test(String(pj.ref || '')) && acharPasta(String(pj.ref))) || (pj.pasta && acharPasta(String(pj.pasta)));
           if (!pastaP) return json(res, { erro: 'imóvel não encontrado' }, 404);
-          const bufP = Buffer.from(String(pj.b64), 'base64');
+          // 13/12/2026 (Igor, programador): PDF grande (refs 849 e 703) não cabe numa chamada só do CRM. Agora aceita em partes: { ref, nome, id, parte (1..de), de, b64 da parte }; junta quando chegam todas
+          let b64P = String(pj.b64);
+          if (pj.de !== undefined || pj.parte !== undefined) {
+            const idP = String(pj.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40), de = Math.round(Number(pj.de) || 0), parte = Math.round(Number(pj.parte) || 0);
+            if (!idP || de < 1 || de > 200 || parte < 1 || parte > de) return json(res, { erro: 'partes: mande id, parte (1..de) e de (até 200)' }, 400);
+            const dirP = path.join(DADOS, 'projeto-partes'); fs.mkdirSync(dirP, { recursive: true });
+            try { for (const fx of fs.readdirSync(dirP)) { const fp = path.join(dirP, fx); if (Date.now() - fs.statSync(fp).mtimeMs > 6 * 3600e3) fs.unlinkSync(fp); } } catch (e) { }   // parte esquecida há mais de 6 h sai
+            fs.writeFileSync(path.join(dirP, idP + '-' + parte + '.b64'), b64P.replace(/\s+/g, ''));
+            const tem = []; for (let k = 1; k <= de; k++) if (fs.existsSync(path.join(dirP, idP + '-' + k + '.b64'))) tem.push(k);
+            if (tem.length < de) return json(res, { ok: true, parcial: true, recebidas: tem.length, de });
+            b64P = ''; for (let k = 1; k <= de; k++) { const fp = path.join(dirP, idP + '-' + k + '.b64'); b64P += fs.readFileSync(fp, 'utf8'); try { fs.unlinkSync(fp); } catch (e) { } }
+          }
+          const bufP = Buffer.from(b64P, 'base64');
           if (bufP.length < 500 || bufP.length > 15e6) return json(res, { erro: 'tamanho inválido' }, 400);
           const cab = bufP.subarray(0, 4), extP = cab.toString('latin1') === '%PDF' ? 'pdf' : (bufP[0] === 0xff && bufP[1] === 0xd8) ? 'jpg' : (bufP[0] === 0x89 && cab.subarray(1, 4).toString('latin1') === 'PNG') ? 'png' : '';
           if (!extP) return json(res, { erro: 'não é PDF nem imagem' }, 400);
