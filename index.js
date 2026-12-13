@@ -5091,12 +5091,12 @@ async function classificarTudo(compradores, refazer, crm = {}) {
       const uc = ultCli(jid); const recente = uc && agora - uc < SETE;
       const s = t.length === 8 ? st[t] : '';
       if (t.length === 8 && (estado.equipe || []).includes(t)) marca(jid, 'corretor', 'corretor da Euro (grupo)');
-      else if (ehFamilia(jid, t)) marca(jid, 'pessoal', 'família (grupo)');
       else if (etqs.some(n => /import/.test(n))) marca(jid, 'cliente', 'etiqueta Importante');
       else if (etqs.some(n => /finaliz|pago|comprou|vendid/.test(n))) marca(jid, 'comprou', 'etiqueta ' + etqs.find(n => /finaliz|pago|comprou|vendid/.test(n)));
       else if (etqs.some(n => /capta|constru/.test(n))) marca(jid, 'construtor', 'etiqueta ' + etqs.find(n => /capta|constru/.test(n)));
       else if (t.length === 8 && comp.has(t)) marca(jid, 'comprou', 'comprador no CRM');
       else if (s === 'fechado') marca(jid, 'comprou', 'negócio fechado no CRM');
+      else if (ehFamilia(jid, t) && s !== 'visita' && s !== 'negociacao') marca(jid, 'pessoal', 'família (grupo)');   // 13/12/2026: parente (quem já comprou continua como comprou)
       else if (s === 'corretor' || s === 'construtor' || s === 'pessoal') marca(jid, s, 'marcado no CRM');
       else if (s === 'perdido' || s === 'desistiu' || s === 'pausado' || s === 'semperfil') marca(jid, 'perdido', 'CRM: ' + s);
       else if (s === 'visita' || s === 'negociacao') marca(jid, 'cliente', 'CRM: ' + (s === 'visita' ? 'visita marcada' : 'em negociação'));
@@ -5236,9 +5236,14 @@ function catEtiqueta(jid) {    // status do CRM manda; sem CRM, usa a organizaç
   // 26/11/2026 (Djhonata): quem estava em "Corretor 1" ou "Corretor 2" (e não é da Euro) é corretor parceiro; fica guardado mesmo depois que a etiqueta antiga sai
   if ((etq.chats[jid] || []).some(id => /^corretor\s*\d+$/i.test(String((etq.labels[id] || {}).nome || '').trim())) && !(estado.parceiros || {})[jid]) { (estado.parceiros = estado.parceiros || {})[jid] = Date.now(); salvarEstado(); }
   if ((estado.parceiros || {})[jid]) return 'corretor';
-  if (ehFamilia(jid, t) && !['fechado', 'negociacao', 'visita', 'novo'].includes(st)) return 'pessoal';   // 13/12/2026 (Djhonata): parente dos grupos da família
-  if (CATS_ETQ.some(c => c.cat === st)) return st;
+  // 13/12/2026 (Djhonata): parente dos grupos da família fica com a etiqueta de pessoal, menos quando já é negócio de verdade (comprou, negociação, visita, remarcar)
+  const fam = ehFamilia(jid, t);
+  if (CATS_ETQ.some(c => c.cat === st)) return fam && !['fechado', 'negociacao', 'visita', 'novo'].includes(st) ? 'pessoal' : st;
   const cl = (estado.classes || {})[jid]; const cat = cl ? cl.cat : '';
+  if (fam) {   // parente que já comprou com ele (organização, lista de compradores ou etiqueta de quem comprou) continua como comprador
+    const comprou = cat === 'comprou' || (t && (estado.compradores || []).includes(t)) || etiquetasDe(jid).some(e => /^(?!.*(desist|outro)).*(fechad|finaliz|comprou|pago)/i.test(String(e.nome || '')));
+    return comprou ? 'fechado' : 'pessoal';
+  }
   return { comprou: 'fechado', cliente: 'atendimento', duvida: 'atendimento', perdido: 'perdido', corretor: 'corretor', construtor: 'construtor', pessoal: 'pessoal' }[cat] || '';
 }
 async function definirEtiqueta(jid, cat, ids) {
