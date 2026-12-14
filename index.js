@@ -2664,6 +2664,8 @@ function imovelDaConversa(jid) {
   let pasta = '', ts = 0;
   try { for (const m of lerEsp(jid)) if (m.oferta && (m.ts || 0) >= ts) { pasta = m.oferta; ts = m.ts || 0; } } catch (e) { }
   const s = (estado.sim || {})[jid]; if (s && s.ult && (s.ultEm || 0) > ts) { pasta = s.ult; ts = s.ultEm || 0; }
+  // 14/12/2026 (Igor, programador): imóvel oferecido só no texto (sem vídeo/foto) também conta, se for mais novo. Caso Graciele: Jacob I no texto, a Bia respondeu do Kenedy (vídeo do Messenger).
+  try { const es = lerEsp(jid); for (let i = es.length - 1, n = 0; i >= 0 && n < 12; i--) { const m = es[i]; if (!m || (m.ts || 0) <= ts) break; if (m.autor === 'cliente' || m.autor === 'aviso' || !String(m.texto || '').trim()) continue; n++; const c = fichaCitados([m]); if (c.length === 1) { pasta = c[0]; ts = m.ts || 0; break; } } } catch (e) { }
   if (pasta && pastasImoveis().includes(pasta)) return { pasta, ts, de: 'conversa' };
   const mz = (chats[jid] || {}).messenger; if (mz && mz.pasta && pastasImoveis().includes(mz.pasta)) return { pasta: mz.pasta, ts: mz.em || 0, de: 'messenger' };
   try { const a = adsDoChat(jid); if (a && a.pasta) return { pasta: a.pasta, ts: a.em || 0, de: 'anuncio' }; } catch (e) { }
@@ -2674,7 +2676,7 @@ function imovelContexto(jid) {
   let out = ''; const mz = (chats[jid] || {}).messenger;
   if (mz && Date.now() - (mz.em || 0) < 30 * 864e5) out += `\nVEIO DO MESSENGER (${quandoFoi(mz.em)}): este cliente conversou antes no Messenger do Facebook, pelo anúncio ${String(mz.anuncio || '').slice(0, 200)}${mz.pasta ? ' (imóvel ' + dadosDaFicha(mz.pasta).nome + ', pasta "' + mz.pasta + '")' : ''}. O que ele disse lá: ${String(mz.resumo || '').slice(0, 700) || '(ver mensagens marcadas [Messenger])'}. Continue de onde parou: não pergunte de novo qual imóvel nem o que ele já disse lá (entrada, prazo).`;
   const im = imovelDaConversa(jid);
-  if (im && im.de === 'conversa' && Date.now() - im.ts < 20 * 864e5) out += `\nIMÓVEL DA CONVERSA: o último imóvel mandado ou simulado para este cliente foi ${dadosDaFicha(im.pasta).nome} (pasta "${im.pasta}", ${quandoFoi(im.ts)}). Se ele perguntar entrada, valor, parcela ou entrega sem dizer qual imóvel, é deste: use ler_ficha e simular_fluxo deste.`;
+  if (im && im.de === 'conversa' && Date.now() - im.ts < 20 * 864e5) out += `\nIMÓVEL DA CONVERSA: o último imóvel mandado ou simulado para este cliente foi ${dadosDaFicha(im.pasta).nome} (pasta "${im.pasta}", ${quandoFoi(im.ts)}). Se ele perguntar entrada, valor, parcela ou entrega, ou disser "nesse/esse/essa" sem dizer qual imóvel, é deste: use ler_ficha e simular_fluxo deste.${mz && mz.pasta && mz.pasta !== im.pasta ? ' Este é mais novo que o imóvel do Messenger: vale este.' : ''}`;   // 14/12/2026 (Igor, programador): caso Graciele
   return out;
 }
 // ---------- 1ª mensagem que o WhatsApp não decifrou (decisão do Djhonata, 12/11/2026) ----------
