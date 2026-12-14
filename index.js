@@ -5272,6 +5272,43 @@ function eventoCrmDoGrupo(t8, texto) {   // anotação no card do cliente: o CRM
   try { fs.appendFileSync(path.join(DADOS, 'eventos-crm.jsonl'), JSON.stringify({ rid: 'gr' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: new Date().toISOString(), telefone: formatoBR('5547' + t8), nome: '', resultado: String(texto).slice(0, 700) }) + '\n'); }
   catch (e) { log('grupo de cliente: evento do CRM', e.message); }
 }
+// 14/12/2026 (Djhonata: "foi criado um grupo com a cliente que está em negociação, preciso que monitore e atualize o que precisa"): nas rondas das 15h e das 16h o gerente não
+// pediu as novidades dos grupos, mesmo com a rotina no manual dele. Agora o servidor põe a novidade na fila de pedidos da equipe, que ele trata em TODA ronda (ação pedidos_equipe):
+// um pedido por grupo, no máximo 1 a cada 50 min, quando a conversa do grupo assentou (3 min sem mensagem nova, ou 20 min desde a primeira). O pedido não leva o texto das mensagens,
+// só o nome do grupo (saneado) e a conta: ele lê pelo painel (ação grupos) e anota o card. semPressa = o CRM guarda o pedido sem chamar a ronda na hora.
+const GRUPO_PEDIDO_MIN = 50 * 60e3, GRUPO_PEDIDO_BASE = Date.parse('2026-12-14T16:58:51.000Z');   // até essa hora os cards já tinham sido anotados à mão
+function grupoNomeSeguro(n) { return String(n || '').replace(/[^\p{L}\p{N} .,&()\/-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) || 'sem nome'; }
+function grupoPedidoTexto(r, n, desde) {
+  const d = new Date(desde - 3 * 3600e3), dois = (v) => String(v).padStart(2, '0');
+  return 'Grupo de cliente no WhatsApp "' + grupoNomeSeguro(r.nome) + '": ' + n + (n === 1 ? ' mensagem nova' : ' mensagens novas') + ' desde ' + dois(d.getUTCDate()) + '/' + dois(d.getUTCMonth() + 1) + ' às ' + d.getUTCHours() + 'h' + dois(d.getUTCMinutes())
+    + '. Pedido permanente do Djhonata (14/12/2026): "foi criado um grupo com a cliente que está em negociação, preciso que monitore e atualize o que precisa"; o servidor repete este pedido sozinho quando o grupo tem novidade.'
+    + ' Leia com a ação grupos, texto {"id":"' + r.id + '","msgs":' + Math.min(80, n + 8) + '}, e siga a seção GRUPOS DE CLIENTES do teu manual: anote no card o que importa, com a data, e atualize o que precisar (contato novo, documento que chegou, o que ficou combinado).'
+    + ' Ninguém responde no grupo. Avise o Djhonata só se algo depender dele.';
+}
+function grupoPedidos(agora) {
+  agora = agora || Date.now(); let mud = 0;
+  for (const r of Object.values(gruposCli.grupos)) {
+    if (!r || !r.cliente || r.saiu) continue;
+    const todas = gruposCli.msgs[r.id] || [], ate = Math.max(r.pedidoAte || 0, GRUPO_PEDIDO_BASE), novas = todas.filter(m => m.ts > ate);
+    if (!novas.length) continue;
+    const ult = novas[novas.length - 1].ts;
+    if (agora - ult < 3 * 60e3 && agora - novas[0].ts < 20 * 60e3) continue;   // a conversa ainda está andando: espera assentar
+    const aberto = (estado.pedidosEquipe || []).find(x => x.grupo === r.id && !x.feito);
+    if (!aberto && agora - (r.pedidoEm || 0) < GRUPO_PEDIDO_MIN) continue;   // saiu um pedido deste grupo há pouco: as mensagens esperam o próximo
+    const desde = aberto ? (aberto.desde || novas[0].ts) : novas[0].ts, n = todas.filter(m => m.ts >= desde).length;
+    if (aberto) { aberto.pedido = grupoPedidoTexto(r, n, desde); aberto.ate = ult; aberto.n = n; }
+    else {
+      estado.pedidosEquipe = (estado.pedidosEquipe || []).filter(x => !x.feito || agora - (x.t || 0) < 7 * 864e5).slice(-80);
+      estado.pedidosEquipe.push({ id: 'g' + agora.toString(36) + Math.random().toString(36).slice(2, 5), t: agora, em: new Date(agora).toISOString(), quem: 'Heitor', pedido: grupoPedidoTexto(r, n, desde), feito: false, grupo: r.id, desde, ate: ult, n, semPressa: true });
+      r.pedidoEm = agora; log('grupo de cliente: pedido para o gerente', r.nome || r.id, '|', n, 'mensagens');
+    }
+    r.pedidoAte = ult; mud++;
+  }
+  if (mud) { salvarEstado(); salvarGruposCli(); }
+  return mud;
+}
+setTimeout(() => { try { grupoPedidos(); } catch (e) { log('grupo de cliente: pedido', e.message); } }, 90e3);
+setInterval(() => { try { grupoPedidos(); } catch (e) { log('grupo de cliente: pedido', e.message); } }, 5 * 60e3);
 function grupoRegistrar(g, motivo) {   // guarda nome e participantes, decide se é grupo de cliente e avisa o card quando o grupo nasce ou entra alguém
   if (!g || !g.id || !String(g.id).endsWith('@g.us')) return null;
   const id = String(g.id), antes = gruposCli.grupos[id], r = antes || (gruposCli.grupos[id] = { id, desde: Date.now() });
