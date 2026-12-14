@@ -1318,6 +1318,20 @@ let salvarContatosTimer = null;
 function salvarContatos() { clearTimeout(salvarContatosTimer); salvarContatosTimer = setTimeout(() => gravarJson(CONTATOS_F, contatos), 1500); }
 const LID_F = path.join(DADOS, 'lid-telefone.json');
 const lidPn = lerJson(LID_F, {});           // 1234@lid -> 5547...@s.whatsapp.net
+// 14/12/2026 (Djhonata: "foi criado um grupo com a cliente que está em negociação, preciso que monitore e atualize o que precisa"): GRUPOS DE CLIENTES
+// ("Casa Nova - Fulano e Sicrana", "Geminado ...", "Imóvel ..."). O servidor GUARDA o que é falado neles (a assistente NUNCA responde em grupo), para o gerente e as
+// direções da manhã lerem junto com a conversa do cliente; avisa o card do cliente no CRM quando o grupo nasce ou entra alguém novo (ex.: a esposa); e quem está no
+// grupo de um cliente em negociação e não tem card próprio é o MESMO negócio (regra de 20/11/2026): a assistente não responde esse número.
+const GRUPOS_F = path.join(DADOS, 'grupos-clientes.json');
+const gruposCli = Object.assign({ grupos: {}, msgs: {}, lidoEm: 0 }, lerJson(GRUPOS_F, {}) || {});
+if (!gruposCli.grupos || typeof gruposCli.grupos !== 'object') gruposCli.grupos = {};
+if (!gruposCli.msgs || typeof gruposCli.msgs !== 'object') gruposCli.msgs = {};
+let gruposCliTimer = null;
+function salvarGruposCli() { clearTimeout(gruposCliTimer); gruposCliTimer = setTimeout(() => { try { gravarJson(GRUPOS_F, gruposCli); } catch (e) { log('grupos de clientes: gravar', e.message); } }, 1500); }
+const RE_GRUPO_CLIENTE = /\b(?:casa|geminad[oa]s?|imovel|residencial|apartamento|apto|sobrado|terreno|unidade)\b/;   // nome do grupo, já sem acento e em minúsculas
+const CRM_CLIENTE = ['novo', 'atendimento', 'visita', 'negociacao', 'fechado', 'perdido', 'pausado', 'desistiu', 'semperfil'], NEGOCIO_ATIVO = ['negociacao', 'visita', 'fechado'];
+const GRUPO_CLI_MAX = 12, GRUPO_MSGS_MAX = 400, GRUPO_AUDIOS_DIA = 80;
+const grupoLendo = new Map(), grupoRelerTimers = new Map(), grupoAudios = { dia: '', n: 0 };
 let salvarLidTimer = null;
 function ligarLid(lid, pn) {
   if (!lid || !pn || !String(lid).endsWith('@lid') || !String(pn).endsWith('@s.whatsapp.net')) return;
@@ -1564,11 +1578,12 @@ function proibidoResponder(jid, tel) {
   const t8 = tel8De(jid, tel); if (t8.length === 8 && t8 === String(DONO).replace(/\D/g, '').slice(-8)) return '';
   const e = etiquetasDe(jid).find(x => ETQ_PROIBIDA.test(String(x.nome || ''))); if (e) return 'etiqueta ' + e.nome;
   if (ehFamilia(jid, t8)) return 'família (grupo)';   // 13/12/2026 (Djhonata): parente dos grupos da família é contato pessoal
-  if (t8.length !== 8) return '';
+  if (t8.length !== 8) return mesmoNegocioDoGrupo(jid, '') ? 'mesmo negócio (grupo de cliente)' : '';   // sem telefone conhecido: vale o código interno do participante
   if ((estado.compradores || []).includes(t8)) return 'comprador';
   if ((estado.equipe || []).includes(t8)) return 'corretor Euro';
   const st = (estado.crmStatus || {})[t8] || '';
-  return ['fechado', 'desistiu', 'corretor', 'construtor', 'pessoal'].includes(st) ? 'CRM ' + st : '';
+  if (['fechado', 'desistiu', 'corretor', 'construtor', 'pessoal'].includes(st)) return 'CRM ' + st;
+  return mesmoNegocioDoGrupo(jid, t8) ? 'mesmo negócio (grupo de cliente)' : '';   // 14/12/2026 (regra de 20/11): esposa, marido, mãe... no grupo do cliente, sem card próprio
 }
 function podeResponder(jid, tel) {   // ligada para todos, ou modo teste e é o número de teste; e não pausada nessa conversa
   if ((estado.pausas[jid] || 0) > Date.now()) return false;
@@ -2503,6 +2518,7 @@ const filas = new Map();
 
 async function aoReceber(m, tipoUpsert) {
   const jid = m.key.remoteJid || '';
+  if (jid.endsWith('@g.us')) { grupoReceber(m, tipoUpsert).catch(e => log('grupo de cliente', e.message)); return; }   // 14/12/2026: grupo de cliente só é guardado, sem segurar as conversas; a assistente nunca responde em grupo
   if (!jidValido(jid)) return;
   const cifrada = !m.message && m.messageStubType === 2;   // chegou cifrada e ainda não foi decifrada
   const x = desembrulhar(m);
@@ -4351,7 +4367,7 @@ async function iniciarWhatsApp() {
       if (sock !== s) return;
       if (u.qr) { ultimoQR = u.qr; log('QR novo disponível no painel'); emitir('estado', estadoPublico()); }
       if (u.qr || u.connection === 'open') falhasSeguidas = 0;
-      if (u.connection === 'open' && !global.__sincronizou) { global.__sincronizou = true; setTimeout(() => { if (sock === s) s.resyncAppState(['critical_block', 'critical_unblock_low', 'regular_high', 'regular_low', 'regular'], true).then(() => { log('etiquetas e contatos sincronizados', Object.keys(etq.labels).length, 'etiquetas'); return lerEquipe(); }).catch(e => log('sincronizar', e.message)); }, 20e3); }
+      if (u.connection === 'open' && !global.__sincronizou) { global.__sincronizou = true; setTimeout(() => { if (sock === s) s.resyncAppState(['critical_block', 'critical_unblock_low', 'regular_high', 'regular_low', 'regular'], true).then(() => { log('etiquetas e contatos sincronizados', Object.keys(etq.labels).length, 'etiquetas'); return lerEquipe(); }).then(() => lerGruposClientes('ao conectar')).catch(e => log('sincronizar', e.message)); }, 20e3); }
       if (u.connection === 'open') { if (BAILEYS_VERSAO.startsWith('baileys 7')) abriuComV7 = true; conectadoDesde = Date.now(); conectado = true; ultimoQR = null; meuNumero = (s.user && s.user.id || '').split(':')[0]; log('WhatsApp conectado', meuNumero); emitir('estado', estadoPublico());
         // depois que o WhatsApp entregar o que chegou atrasado, confere quem ficou sem resposta (queda, reinício)
         setTimeout(() => { if (sock === s) retomarPendentes('ao conectar').catch(e => log('pendentes', e.message)); }, 45e3); }
@@ -4441,6 +4457,10 @@ async function iniciarWhatsApp() {
     s.ev.on('chats.update', (lista) => { for (const ch of lista || []) guardarChat(ch); });
     s.ev.on('contacts.upsert', (lista) => { for (const c of lista || []) guardarContato(c); });
     s.ev.on('contacts.update', (lista) => { for (const c of lista || []) guardarContato(c); });
+    // 14/12/2026: grupos de clientes. Grupo novo, nome trocado ou participante que entrou/saiu: relê o grupo
+    s.ev.on('groups.upsert', (lista) => { for (const g of lista || []) if (g && g.id) grupoReler(g.id, 'novo'); });
+    s.ev.on('groups.update', (lista) => { for (const g of lista || []) if (g && g.id) grupoReler(g.id, 'atualizado'); });
+    s.ev.on('group-participants.update', (u) => { if (u && u.id) grupoReler(u.id, 'participantes'); });
   } finally { iniciando = false; }
 }
 const etqRajada = [];   // horários das últimas etiquetas recebidas do WhatsApp
@@ -5219,6 +5239,142 @@ function participantesDoGrupo(g) {   // [{lid, pn, t8}], sem o Djhonata (número
   }
   return out;
 }
+// ---------- Grupos de clientes (14/12/2026) ----------
+function grupoMembros(g) {   // participantes (sem o número da Euro nem o pessoal do Djhonata), com nome, se é corretor da casa e o status no CRM
+  return participantesDoGrupo(g).map(x => {
+    const jid = (x.lid && chats[x.lid]) ? x.lid : (x.pn ? acharJid(x.pn) : x.lid), c = chats[jid] || {};
+    return { t8: x.t8 || '', lid: x.lid || '', tel: x.pn ? x.pn.split('@')[0].replace(/\D/g, '') : '', nome: String(c.nome || contatos[x.lid] || contatos[x.pn] || '').slice(0, 60), equipe: !!(x.t8 && (estado.equipe || []).includes(x.t8)), crm: x.t8 ? (estado.crmStatus || {})[x.t8] || '' : '' };
+  });
+}
+function grupoPrincipal(r) {   // o cliente do grupo: quem tem card no CRM, pela etapa mais adiantada (8 últimos dígitos do telefone)
+  const ordem = ['negociacao', 'visita', 'fechado', 'atendimento', 'novo', 'perdido', 'pausado', 'semperfil', 'desistiu'];
+  const l = ((r && r.membros) || []).filter(m => m.t8 && !m.equipe).map(m => ({ m, st: (estado.crmStatus || {})[m.t8] || '' })).filter(x => CRM_CLIENTE.includes(x.st)).sort((a, z) => ordem.indexOf(a.st) - ordem.indexOf(z.st));
+  return l.length ? l[0].m.t8 : '';
+}
+function grupoQuem(m) { return (m.nome || 'contato sem nome') + (m.t8 ? ' (final ' + m.t8.slice(-4) + ')' : '') + (m.equipe ? ', corretor da Euro' : ''); }
+function eventoCrmDoGrupo(t8, texto) {   // anotação no card do cliente: o CRM aplica como "Secretária (data): ..." (sem nome, para nunca trocar o nome do card)
+  if (!t8 || !texto) return;
+  try { fs.appendFileSync(path.join(DADOS, 'eventos-crm.jsonl'), JSON.stringify({ rid: 'gr' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: new Date().toISOString(), telefone: formatoBR('5547' + t8), nome: '', resultado: String(texto).slice(0, 700) }) + '\n'); }
+  catch (e) { log('grupo de cliente: evento do CRM', e.message); }
+}
+function grupoRegistrar(g, motivo) {   // guarda nome e participantes, decide se é grupo de cliente e avisa o card quando o grupo nasce ou entra alguém
+  if (!g || !g.id || !String(g.id).endsWith('@g.us')) return null;
+  const id = String(g.id), antes = gruposCli.grupos[id], r = antes || (gruposCli.grupos[id] = { id, desde: Date.now() });
+  const conhecia = !!(antes && Array.isArray(antes.membros) && !antes.erroEm), nAntes = (antes && antes.n) || 0;
+  const antT8 = new Set(((antes && antes.membros) || []).map(m => m.t8).filter(Boolean)), antLid = new Set(((antes && antes.membros) || []).map(m => m.lid).filter(Boolean));
+  if (g.subject != null) r.nome = String(g.subject || '').slice(0, 120);
+  if (g.creation) r.criado = Number(g.creation) * 1000;
+  let entraram = [];
+  // entrou alguém = o grupo cresceu E a pessoa não estava (nem pelo telefone nem pelo código interno); só o código mudando de formato não conta
+  if (Array.isArray(g.participants)) { r.membros = grupoMembros(g); r.n = g.participants.length; if (conhecia && r.n > nAntes) entraram = r.membros.filter(m => !(m.t8 && antT8.has(m.t8)) && !(m.lid && antLid.has(m.lid))); }
+  delete r.saiu; delete r.erroEm;
+  const fam = (((estado.familia || {}).grupos) || []).some(x => x.id === id);
+  // grupo de cliente = nome de imóvel ("casa", "geminado", "imóvel", "residencial"...) + grupo pequeno + alguém com card de cliente no CRM; família nunca
+  const auto = !fam && RE_GRUPO_CLIENTE.test(semAcento(r.nome || '')) && (r.n || 0) >= 2 && (r.n || 0) <= GRUPO_CLI_MAX && !!grupoPrincipal(r);
+  const era = !!r.cliente;
+  r.cliente = r.manual === true ? true : r.manual === false ? false : auto;
+  r.visto = Date.now();
+  if (r.cliente && motivo !== 'primeira' && gruposCli.lidoEm) {   // na primeira leitura (grupos que já existiam) ninguém é avisado
+    const p = grupoPrincipal(r), semCard = (m) => !m.equipe && !(m.t8 && (estado.crmStatus || {})[m.t8]);
+    const descr = (m) => grupoQuem(m) + (semCard(m) && m.tel ? ', ' + formatoBR(m.tel) + ', sem card no CRM' : '');
+    if (p && !era && !r.avisado && r.criado && Date.now() - r.criado < 3 * 864e5) {
+      eventoCrmDoGrupo(p, 'Grupo do WhatsApp "' + (r.nome || '') + '" criado com o cliente. Também estão no grupo: ' + ((r.membros || []).filter(m => m.t8 !== p).map(descr).join('; ') || 'ninguém mais') + '.');
+      log('grupo de cliente novo:', r.nome, '| cliente', p);
+    } else if (p && era && entraram.length) {
+      for (const m of entraram.filter(m => m.t8 !== p)) eventoCrmDoGrupo(p, 'Entrou no grupo "' + (r.nome || '') + '": ' + descr(m) + (semCard(m) ? ' (mesmo negócio: a assistente não responde esse número)' : '') + '.');
+      log('grupo de cliente: entrou', entraram.length, 'em', r.nome);
+    }
+  }
+  if (r.cliente) r.avisado = true;
+  salvarGruposCli();
+  return r;
+}
+function grupoRegistrarTodos(todos, motivo) {   // todos os grupos de uma vez (ao conectar, à noite e pelo painel)
+  const primeira = !gruposCli.lidoEm; let n = 0;
+  for (const g of Object.values(todos || {})) { const r = grupoRegistrar(g, primeira ? 'primeira' : (motivo || 'leitura')); if (r && r.cliente) n++; }
+  for (const id of Object.keys(gruposCli.grupos)) if (!(todos || {})[id]) gruposCli.grupos[id].saiu = true;
+  gruposCli.lidoEm = Date.now(); salvarGruposCli();
+  if (primeira || motivo !== 'painel') log('grupos de clientes:', n, 'de', Object.keys(todos || {}).length, 'grupos' + (primeira ? ' (primeira leitura)' : motivo ? ' (' + motivo + ')' : ''));
+  return n;
+}
+async function lerGruposClientes(motivo) {
+  if (!sock || !conectado) return null;
+  try { return grupoRegistrarTodos((await sock.groupFetchAllParticipating()) || {}, motivo); }
+  catch (e) { log('grupos de clientes: ler', e.message); return null; }
+}
+function grupoReler(id, motivo) {   // o grupo mudou (nome, quem participa): relê daqui a pouco, uma vez só
+  if (!id || !String(id).endsWith('@g.us')) return;
+  clearTimeout(grupoRelerTimers.get(id));
+  grupoRelerTimers.set(id, setTimeout(async () => { grupoRelerTimers.delete(id); if (!sock || !conectado) return; try { grupoRegistrar(await sock.groupMetadata(id), motivo || 'mudou'); } catch (e) { log('grupo: reler', e.message); } }, 4000));
+}
+async function grupoConhecer(gid) {   // grupo que o servidor ainda não conhece (criado depois da última leitura): lê uma vez
+  const r = gruposCli.grupos[gid]; if (r && Array.isArray(r.membros)) return r;
+  if (!sock || !conectado) return null;
+  if (!grupoLendo.has(gid)) grupoLendo.set(gid, sock.groupMetadata(gid).then(g => grupoRegistrar(g, 'mensagem')).catch(e => { log('grupo: não consegui ler', gid, e.message); gruposCli.grupos[gid] = Object.assign(gruposCli.grupos[gid] || { id: gid, desde: Date.now() }, { membros: [], erroEm: Date.now() }); return null; }).finally(() => grupoLendo.delete(gid)));
+  return grupoLendo.get(gid);
+}
+function autorDoGrupo(m) {   // quem escreveu no grupo: {pn, lid, t8}
+  const k = m.key || {}, limpo = (x) => String(x || '').replace(/:\d+@/, '@');
+  const cand = [k.participantPn, k.participantAlt, k.participant, m.participant].map(limpo).filter(Boolean);
+  let pn = cand.find(x => x.endsWith('@s.whatsapp.net')) || ''; const lid = cand.find(x => x.endsWith('@lid')) || '';
+  if (lid && pn) ligarLid(lid, pn); else if (lid) pn = lidPn[lid] || '';
+  const num = pn.split('@')[0].replace(/\D/g, '');
+  return { pn, lid, t8: num.length >= 8 ? num.slice(-8) : '' };
+}
+async function grupoReceber(m, tipoUpsert) {   // mensagem de grupo: só GUARDA, e só de grupo de cliente. Nada é respondido em grupo
+  const gid = m.key.remoteJid, x = desembrulhar(m);
+  if (!m.message || x.protocolMessage || x.reactionMessage || x.pollUpdateMessage || (x.senderKeyDistributionMessage && Object.keys(x).length === 1)) return;
+  let r = gruposCli.grupos[gid];
+  if (!r || !Array.isArray(r.membros)) { if (tipoUpsert === 'historico' || !gruposCli.lidoEm) return; r = await grupoConhecer(gid); }
+  if (!r || !r.cliente) return;
+  const lista = gruposCli.msgs[gid] || (gruposCli.msgs[gid] = []);
+  if (lista.some(y => y.id === m.key.id)) return;   // já guardada
+  const ts = tsDe(m), tipo = tipoDe(x), a = m.key.fromMe ? { pn: '', lid: '', t8: '' } : autorDoGrupo(m);
+  const mem = (r.membros || []).find(z => (a.t8 && z.t8 === a.t8) || (a.lid && z.lid === a.lid)) || {};
+  const papel = m.key.fromMe ? 'voce' : (a.t8 && (estado.equipe || []).includes(a.t8)) ? 'corretor' : 'cliente';
+  const no = x[tipo + 'Message'] || {}, ctx = (x.extendedTextMessage && x.extendedTextMessage.contextInfo) || no.contextInfo || {};
+  const eu = [sock && sock.user && sock.user.id, sock && sock.user && sock.user.lid].map(v => String(v || '').replace(/:\d+@/, '@')).filter(Boolean);
+  const marcou = !m.key.fromMe && (ctx.mentionedJid || []).some(j => eu.includes(String(j || '').replace(/:\d+@/, '@')));
+  const reg = { id: m.key.id, ts, papel, t8: a.t8 || undefined, nome: m.key.fromMe ? undefined : (String(mem.nome || m.pushName || '').slice(0, 60) || undefined), tipo: tipo !== 'text' ? tipo : undefined, texto: String(textoDe(x) || '').slice(0, 4000), arquivo: tipo === 'document' ? (String(no.fileName || '').slice(0, 120) || undefined) : undefined, marcou: marcou || undefined };
+  lista.push(reg);
+  if (lista.length > 1 && lista[lista.length - 2].ts > ts) lista.sort((p, q) => p.ts - q.ts);
+  if (lista.length > GRUPO_MSGS_MAX) lista.splice(0, lista.length - GRUPO_MSGS_MAX);
+  r.ult = Math.max(r.ult || 0, ts); if (!m.key.fromMe) r.ultOutros = Math.max(r.ultOutros || 0, ts);
+  salvarGruposCli();
+  // áudio: transcreve (como nas conversas), sem guardar o arquivo. Só o que acabou de chegar e até um limite por dia
+  const recente = Date.now() - ts < (tipoUpsert === 'append' ? JANELA_ATRASADA : 180e3);
+  if (tipo === 'audio' && recente && tipoUpsert !== 'historico' && (ELEVEN_KEY || GEMINI_KEY)) {
+    const seg = Number((x.audioMessage && x.audioMessage.seconds) || 0), dia = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+    if (grupoAudios.dia !== dia) { grupoAudios.dia = dia; grupoAudios.n = 0; }
+    if ((!seg || seg <= 600) && grupoAudios.n < GRUPO_AUDIOS_DIA) {
+      grupoAudios.n++;
+      try { const buf = await downloadMediaMessage(m, 'buffer', {}, { reuploadRequest: sock.updateMediaMessage }); const tr = await transcrever(buf, String((x.audioMessage || {}).mimetype || 'audio/ogg')); if (tr) { reg.texto = String(tr).slice(0, 4000); reg.transc = true; salvarGruposCli(); } }
+      catch (e) { log('grupo de cliente: áudio sem transcrição', e.message); }
+    }
+  }
+}
+function gruposDoTel8(t8) { t8 = String(t8 || ''); return t8.length === 8 ? Object.values(gruposCli.grupos).filter(r => r.cliente && !r.saiu && (r.membros || []).some(m => m.t8 === t8)) : []; }
+function grupoUltDoTel8(t8) { return Math.max(0, ...gruposDoTel8(t8).map(r => r.ult || 0)); }
+function grupoTexto(r, desde, n) {   // o grupo em texto compacto, para análise (mesmo formato das conversas)
+  const hm = (t) => new Date(t - 3 * 3600e3).toISOString().slice(5, 16).replace('T', ' ');
+  const ms = (gruposCli.msgs[r.id] || []).filter(m => !desde || m.ts >= desde).slice(-n);
+  const quem = (r.membros || []).map(m => (m.nome || 'sem nome') + (m.t8 ? ' ' + m.t8 : '') + (m.equipe ? ' (corretor Euro)' : (m.t8 && (estado.crmStatus || {})[m.t8]) ? ' (CRM: ' + estado.crmStatus[m.t8] + ')' : ' (sem card)')).join(', ');
+  return '--- GRUPO "' + (r.nome || '') + '" | ' + r.id + ' | participantes: ' + (quem || 'ninguém') + '\n'
+    + (ms.length ? ms.map(m => hm(m.ts) + ' [' + (m.papel === 'voce' ? 'voce' : m.papel + (m.nome ? ' ' + m.nome : '') + (m.t8 ? ' ' + m.t8.slice(-4) : '')) + (m.tipo ? ':' + m.tipo : '') + (m.marcou ? ':marcou o Djhonata' : '') + '] ' + (m.arquivo ? '(' + m.arquivo + ') ' : '') + String(m.texto || (m.tipo === 'audio' ? '(áudio sem transcrição)' : '')).replace(/\s*\n+\s*/g, ' / ').slice(0, m.tipo === 'audio' ? 2500 : 700)).join('\n') : '(sem mensagem guardada neste período)');
+}
+function mesmoNegocioDoGrupo(jid, t8) {   // quem NÃO tem card próprio e está no grupo de um cliente com negócio em andamento: devolve o telefone (8 dígitos) desse cliente
+  t8 = String(t8 || '').replace(/\D/g, '').slice(-8);
+  const lid = String(jid || '').endsWith('@lid') ? String(jid).replace(/:\d+@/, '@') : '';
+  if (t8.length === 8 && (estado.crmStatus || {})[t8]) return '';   // tem card: vale a etapa dele
+  if (t8.length !== 8 && !lid) return '';
+  for (const r of Object.values(gruposCli.grupos)) {
+    if (!r.cliente || r.saiu || !Array.isArray(r.membros)) continue;
+    const eu = r.membros.find(m => (t8.length === 8 && m.t8 === t8) || (lid && m.lid === lid)); if (!eu || eu.equipe) continue;
+    const p = r.membros.find(m => m !== eu && m.t8 && !m.equipe && NEGOCIO_ATIVO.includes((estado.crmStatus || {})[m.t8] || ''));
+    if (p) return p.t8;
+  }
+  return '';
+}
 async function lerFamilia() {   // refaz a lista de parentes pelos grupos marcados; se a leitura falhar, a lista anterior fica
   const f = estado.familia; if (!f || !(f.grupos || []).length || !sock || !conectado) return f || null;
   try {
@@ -5279,7 +5435,7 @@ const etiquetando = { rodando: false, feitos: 0, total: 0 };
 const meusRotulos = new Map();   // trocas de etiqueta feitas pela ponte (para não confundir com as feitas no celular)
 async function etiquetarTudo() {
   if (etiquetando.rodando || !sock || !conectado) return;
-  await lerEquipe(); await lerFamilia();
+  await lerEquipe(); await lerFamilia(); await lerGruposClientes('etiquetas');
   const ids = await garantirEtiquetas();
   // 26/11/2026: também os contatos que só têm etiqueta (sem conversa guardada no servidor), para "Corretor 1/2" virar "Corretor parceiro"
   const comEtq = Object.keys(etq.chats).filter(j => jidValido(j) && !chats[j] && (etq.chats[j] || []).some(id => /^corretor\s*\d+$/i.test(String((etq.labels[id] || {}).nome || '').trim())));
@@ -5725,17 +5881,19 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           // 02/12/2026: texto.tel8 = lista de telefones (8 últimos dígitos) para ler só esses, inclusive travados/em negociação (leitura)
           const so8 = Array.isArray(o.tel8) && o.tel8.length ? new Set(o.tel8.map(x => String(x).replace(/\D/g, '').slice(-8))) : null;
           const bloq = lerBloqueados(), hm = (t) => new Date(t - 3 * 3600e3).toISOString().slice(5, 16).replace('T', ' ');
-          const lista = Object.keys(chats).filter(j => jidValido(j) && (chats[j].ultCliente || 0) >= desde).map(j => ({ j, p: chatPublico(j) }))
+          // 14/12/2026: quem só falou no GRUPO do negócio também entra quando o telefone é pedido (tel8), e o grupo vem logo abaixo da conversa
+          const lista = Object.keys(chats).filter(j => jidValido(j) && ((chats[j].ultCliente || 0) >= desde || (so8 && grupoUltDoTel8(tel8Chat(j)) >= desde))).map(j => ({ j, p: chatPublico(j) }))
             .filter(x => x.p.telefone && (so8 ? so8.has(normal(x.p.telefone).slice(-8)) : !bloq.has(normal(x.p.telefone))) && normal(x.p.telefone) !== normal(DONO) && (!ate || (x.p.ult || 0) <= ate)).sort((a, b) => (b.p.ult || 0) - (a.p.ult || 0)).slice(0, lim);
-          const partes = [];
+          const partes = [], gVistos = new Set();
           for (const x of lista) {
             const t8 = String(x.p.telefone).replace(/\D/g, '').slice(-8), c = chats[x.j] || {};
             const ms = lerEsp(x.j).slice(-nMsgs);
             partes.push('===== ' + (x.p.nome || 'sem nome') + ' | ' + x.p.telefone + ' | CRM: ' + ((estado.crmStatus || {})[t8] || 'sem card') + (c.anuncio ? ' | anúncio: ' + (c.anuncio.titulo || 'sim') + (c.anuncio.anuncioId ? ' [' + c.anuncio.anuncioId + ((adsMapa[c.anuncio.anuncioId] || {}).pasta ? ' = ' + adsMapa[c.anuncio.anuncioId].pasta : (adsMapa[c.anuncio.anuncioId] || {}).generico ? ' = genérico' : '') + ']' : '') : '') + (x.p.iaOff ? ' | IA desligada neste chat' : '') + '\n'
               + ms.map(m => hm(m.ts) + ' [' + m.autor + (m.rotina ? ':' + m.rotina : '') + (m.followup ? ':followup' : '') + (m.tipo && m.tipo !== 'text' ? ':' + m.tipo : '') + '] ' + String(m.texto || '').replace(/\s*\n+\s*/g, ' / ').slice(0, m.tipo === 'audio' ? 2500 : 420)).join('\n'));   // áudio vai inteiro (13/11/2026): cortado em 420, o fim do áudio longo ficava fora da avaliação
+            for (const rg of gruposDoTel8(t8)) { if (gVistos.has(rg.id) || (!so8 && !(gruposCli.msgs[rg.id] || []).some(m => m.ts >= desde))) continue; gVistos.add(rg.id); partes.push(grupoTexto(rg, desde, nMsgs)); }
             await new Promise(r => setTimeout(r, 2));
           }
-          return json(res, { ok: true, conversas: lista.length, texto: partes.join('\n\n') });
+          return json(res, { ok: true, conversas: lista.length, grupos: gVistos.size, texto: partes.join('\n\n') });
         } else if (ac === 'meu_jeito') {   // 18/11/2026 (Djhonata): tudo o que ELE escreveu/gravou para clientes (autor celular), para a assistente aprender o jeito dele. texto = {desde, ate, pagina, transcrever}
           let o = {}; try { o = JSON.parse(b.texto || '{}'); } catch (e) { }
           const desde = Number(o.desde) || Date.parse(o.desde || '') || 0, ate = Number(o.ate) || Date.parse(o.ate || '') || Date.now(), pag = Math.max(0, Number(o.pagina) || 0), maxT = Math.min(20, Math.max(0, Number(o.transcrever) || 0));
@@ -5995,9 +6153,23 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           return json(res, { ok: true });
         }
         else if (ac === 'grupos') {   // 13/12/2026: grupos do WhatsApp. Sem texto: lista os grupos. {"id": "<grupo>"}: participantes. on = true com {"familia": ["<id>", ...]}: define os grupos da família
+          // 14/12/2026: grupos de CLIENTES. {"clientes": true, "desde": "<ISO>", "msgs": N}: o que foi falado neles desde então, em texto. {"id": "<grupo>", "msgs": N}: as últimas mensagens de um grupo.
+          // on = true com {"cliente": {"<id>": true | false | null}}: marca à mão (null volta a decidir sozinho pelo nome e pelos participantes)
           if (!sock || !conectado) return json(res, { erro: 'WhatsApp desconectado' }, 409);
           let p = {}; try { p = JSON.parse(b.texto || '{}') || {}; } catch (e) { }
           const grupos = (await sock.groupFetchAllParticipating()) || {};
+          try { grupoRegistrarTodos(grupos, 'painel'); } catch (e) { log('grupos de clientes', e.message); }
+          if (b.on === true && p.cliente && typeof p.cliente === 'object' && !Array.isArray(p.cliente)) {
+            const feitos = [];
+            for (const [id, v] of Object.entries(p.cliente)) { const r = gruposCli.grupos[id]; if (!r || !grupos[id]) continue; if (v === null) delete r.manual; else r.manual = !!v; grupoRegistrar(grupos[id], 'painel'); feitos.push({ id, nome: r.nome, cliente: !!r.cliente }); }
+            salvarGruposCli(); log('grupos de clientes: marcados pelo painel', feitos.length);
+            return json(res, { ok: true, feitos, naoAchados: Object.keys(p.cliente).filter(id => !grupos[id]) });
+          }
+          if (p.clientes) {
+            const desde = Number(p.desde) || Date.parse(p.desde || '') || Date.now() - 3 * 864e5, nM = Math.min(120, Number(p.msgs) || 40);
+            const lista = Object.values(gruposCli.grupos).filter(r => r.cliente && !r.saiu).map(r => ({ r, novas: (gruposCli.msgs[r.id] || []).filter(m => m.ts >= desde).length })).filter(x => p.todos || x.novas).sort((a, z) => (z.r.ult || 0) - (a.r.ult || 0));
+            return json(res, { ok: true, desde, total: lista.length, grupos: lista.map(x => ({ id: x.r.id, nome: x.r.nome, novas: x.novas, ult: x.r.ult || 0, cliente: grupoPrincipal(x.r), participantes: (x.r.membros || []).map(m => ({ tel8: m.t8, nome: m.nome, equipe: !!m.equipe, crm: m.t8 ? (estado.crmStatus || {})[m.t8] || '' : '' })) })), texto: lista.map(x => grupoTexto(x.r, desde, nM)).join('\n\n') });
+          }
           if (b.on === true && Array.isArray(p.familia)) {
             const ids = [...new Set(p.familia.map(String))].filter(id => grupos[id]);
             estado.familia = { grupos: ids.map(id => ({ id, nome: String(grupos[id].subject || '') })), tels: [], lids: [], em: 0 }; salvarEstado();
@@ -6012,10 +6184,11 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
               const jid = (x.lid && chats[x.lid]) ? x.lid : (x.pn ? acharJid(x.pn) : x.lid), c = chats[jid] || {};
               return { tel8: x.t8, nome: c.nome || contatos[x.lid] || contatos[x.pn] || '', conversa: !!chats[jid], ult: c.ult || 0, arquivada: !!c.arquivado, etiquetas: jid ? etiquetasDe(jid).map(e => e.nome) : [], crm: x.t8 ? (estado.crmStatus || {})[x.t8] || '' : '', equipe: !!(x.t8 && (estado.equipe || []).includes(x.t8)), familia: ehFamilia(jid, x.t8) };
             });
-            return json(res, { ok: true, id: g.id, nome: String(g.subject || ''), total: itens.length, itens });
+            const rg = gruposCli.grupos[g.id] || { id: g.id };
+            return json(res, { ok: true, id: g.id, nome: String(g.subject || ''), total: itens.length, itens, cliente: !!rg.cliente, principal: grupoPrincipal(rg), mensagens: p.msgs ? grupoTexto(rg, 0, Math.min(200, Number(p.msgs) || 40)) : undefined });
           }
           const fam = new Set(((estado.familia || {}).grupos || []).map(x => x.id));
-          return json(res, { ok: true, familia: [...fam], telefones: ((estado.familia || {}).tels || []).length, grupos: Object.values(grupos).map(g => ({ id: g.id, nome: String(g.subject || ''), n: (g.participants || []).length, familia: fam.has(g.id) })).sort((a, z) => a.nome.localeCompare(z.nome)) });
+          return json(res, { ok: true, familia: [...fam], telefones: ((estado.familia || {}).tels || []).length, clientes: Object.values(gruposCli.grupos).filter(r => r.cliente && !r.saiu).length, grupos: Object.values(grupos).map(g => ({ id: g.id, nome: String(g.subject || ''), n: (g.participants || []).length, familia: fam.has(g.id), cliente: !!(gruposCli.grupos[g.id] || {}).cliente, ult: (gruposCli.grupos[g.id] || {}).ult || 0 })).sort((a, z) => a.nome.localeCompare(z.nome)) });
         }
         else if (ac === 'etiqueta') {
           if (!sock || !conectado) return json(res, { erro: 'WhatsApp desconectado' }, 409);
@@ -6236,7 +6409,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
         else if (ac === 'diag') {
           const lids = Object.keys(chats).filter(j => j.endsWith('@lid'));
           let bl = ''; try { bl = fs.readFileSync(path.join(DADOS, 'baileys.log'), 'utf8').split('\n').slice(-25).map(l => { try { const o = JSON.parse(l); return (o.msg || '') + ' ' + JSON.stringify(o.err ? o.err.message : (o.error || '')).slice(0, 200); } catch (e) { return l.slice(0, 200); } }).join('\n'); } catch (e) { }
-          return json(res, { baileys: bl, etiquetas: etq.labels, equipe: estado.equipe || [], familia: ((estado.familia || {}).tels || []).length, familiaGrupos: ((estado.familia || {}).grupos || []).map(g => g.nome), etiquetando, temAddLabel: !!(sock && typeof sock.addLabel === 'function'), chats: Object.keys(chats).length, lids: lids.length, lidsComTelefone: lids.filter(j => lidPn[j] || chats[j].telefone).length, mapa: Object.keys(lidPn).length, contatos: Object.keys(contatos).length, temLidMapping: !!(sock && sock.signalRepository && sock.signalRepository.lidMapping) });
+          return json(res, { baileys: bl, etiquetas: etq.labels, equipe: estado.equipe || [], familia: ((estado.familia || {}).tels || []).length, familiaGrupos: ((estado.familia || {}).grupos || []).map(g => g.nome), gruposClientes: Object.values(gruposCli.grupos).filter(r => r.cliente && !r.saiu).length, etiquetando, temAddLabel: !!(sock && typeof sock.addLabel === 'function'), chats: Object.keys(chats).length, lids: lids.length, lidsComTelefone: lids.filter(j => lidPn[j] || chats[j].telefone).length, mapa: Object.keys(lidPn).length, contatos: Object.keys(contatos).length, temLidMapping: !!(sock && sock.signalRepository && sock.signalRepository.lidMapping) });
         }
         else if (ac === 'avisos') {   // dúvidas de clientes que a assistente anotou para o Djhonata responder (não foram para o celular dele)
           return json(res, { ok: true, avisos: (estado.avisos || []).filter(a => a.tipo === 'duvida' && !a.feito).slice(-40).reverse() });
