@@ -6604,7 +6604,9 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           return json(res, { ok: true, pasta: 'dados/backups/' + quando, copias: antigos.length, feitos, pastas, problemas, regras, saude: { conectado, numero: meuNumero, noArHaMin: Math.round(process.uptime() / 60), memoriaMB: Math.round(process.memoryUsage().rss / 1e6), node: process.version, disco, chats: Object.keys(chats).length, midia, videos: { rodando: vid.rodando || '', faltam: vidFaltando().length }, errosRecentes: erros } });
         }
         else if (ac === 'pedidos_equipe') {   // 10/12/2026: pedidos que o Djhonata fez pelo WhatsApp a um funcionário. texto = JSON {feito: [ids]} marca como feitos
-          let q = {}; try { q = JSON.parse(texto || '{}') || {}; } catch (e) { }
+          // 14/12/2026: aqui se lia uma variável "texto" que não existe neste ponto, e o erro era engolido pelo try. Desde 10/12 nenhum pedido era marcado como feito
+          // (o CRM copiava o mesmo pedido de novo a cada leitura) e o gruposDesde nunca respondia (por isso o gerente não via novidade nos grupos). O texto vem em b.texto.
+          let q = {}; try { q = JSON.parse(String(b.texto || '').trim() || '{}') || {}; } catch (e) { }
           const fz = new Set([].concat(q.feito || [])); let mud = 0;
           for (const x of (estado.pedidosEquipe || [])) if (fz.has(x.id) && !x.feito) { x.feito = true; x.feitoEm = new Date().toISOString(); mud++; }
           if (mud) salvarEstado();
