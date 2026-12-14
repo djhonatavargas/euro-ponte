@@ -1332,6 +1332,7 @@ const RE_GRUPO_CLIENTE = /\b(?:casa|geminad[oa]s?|imovel|residencial|apartamento
 const CRM_CLIENTE = ['novo', 'atendimento', 'visita', 'negociacao', 'fechado', 'perdido', 'pausado', 'desistiu', 'semperfil'], NEGOCIO_ATIVO = ['negociacao', 'visita', 'fechado'];
 const GRUPO_CLI_MAX = 12, GRUPO_MSGS_MAX = 400, GRUPO_AUDIOS_DIA = 80;
 const grupoLendo = new Map(), grupoRelerTimers = new Map(), grupoAudios = { dia: '', n: 0 };
+let grupoRelerFila = Promise.resolve(); const GRUPO_RELER_INTERVALO = 3000;
 let salvarLidTimer = null;
 function ligarLid(lid, pn) {
   if (!lid || !pn || !String(lid).endsWith('@lid') || !String(pn).endsWith('@s.whatsapp.net')) return;
@@ -4458,8 +4459,10 @@ async function iniciarWhatsApp() {
     s.ev.on('contacts.upsert', (lista) => { for (const c of lista || []) guardarContato(c); });
     s.ev.on('contacts.update', (lista) => { for (const c of lista || []) guardarContato(c); });
     // 14/12/2026: grupos de clientes. Grupo novo, nome trocado ou participante que entrou/saiu: relê o grupo
-    s.ev.on('groups.upsert', (lista) => { for (const g of lista || []) if (g && g.id) grupoReler(g.id, 'novo'); });
-    s.ev.on('groups.update', (lista) => { for (const g of lista || []) if (g && g.id) grupoReler(g.id, 'atualizado'); });
+    // O WhatsApp manda 'groups.update' com TODOS os grupos a cada leitura geral (groupFetchAllParticipating): aqui só se usa o que já veio no aviso, sem consultar a rede
+    // (reler os 34 grupos de uma vez deu rate-overlimit em 14/12/2026). Só a troca de participantes relê o grupo, um de cada vez.
+    s.ev.on('groups.upsert', (lista) => { for (const g of lista || []) { try { if (g && g.id) grupoRegistrar(g, 'novo'); } catch (e) { log('grupo novo', e.message); } } });
+    s.ev.on('groups.update', (lista) => { for (const g of lista || []) { try { if (g && g.id && (Array.isArray(g.participants) || g.subject != null)) grupoRegistrar(g, 'atualizado'); } catch (e) { log('grupo atualizado', e.message); } } });
     s.ev.on('group-participants.update', (u) => { if (u && u.id) grupoReler(u.id, 'participantes'); });
   } finally { iniciando = false; }
 }
@@ -5302,14 +5305,21 @@ async function lerGruposClientes(motivo) {
   try { return grupoRegistrarTodos((await sock.groupFetchAllParticipating()) || {}, motivo); }
   catch (e) { log('grupos de clientes: ler', e.message); return null; }
 }
-function grupoReler(id, motivo) {   // o grupo mudou (nome, quem participa): relê daqui a pouco, uma vez só
+function grupoReler(id, motivo) {   // entrou ou saiu alguém: relê esse grupo daqui a pouco. Um de cada vez, com intervalo, e no máximo 8 na espera (o resto a leitura da noite acerta)
   if (!id || !String(id).endsWith('@g.us')) return;
-  clearTimeout(grupoRelerTimers.get(id));
-  grupoRelerTimers.set(id, setTimeout(async () => { grupoRelerTimers.delete(id); if (!sock || !conectado) return; try { grupoRegistrar(await sock.groupMetadata(id), motivo || 'mudou'); } catch (e) { log('grupo: reler', e.message); } }, 4000));
+  if (grupoRelerTimers.has(id)) clearTimeout(grupoRelerTimers.get(id)); else if (grupoRelerTimers.size >= 8) return;
+  grupoRelerTimers.set(id, setTimeout(() => {
+    grupoRelerFila = grupoRelerFila.then(async () => {
+      grupoRelerTimers.delete(id); if (!sock || !conectado) return;
+      try { grupoRegistrar(await sock.groupMetadata(id), motivo || 'mudou'); } catch (e) { log('grupo: reler', e.message); }
+      await new Promise(r => setTimeout(r, GRUPO_RELER_INTERVALO));
+    }).catch(() => { });
+  }, 4000));
 }
 async function grupoConhecer(gid) {   // grupo que o servidor ainda não conhece (criado depois da última leitura): lê uma vez
   const r = gruposCli.grupos[gid]; if (r && Array.isArray(r.membros)) return r;
   if (!sock || !conectado) return null;
+  if (!grupoLendo.has(gid) && grupoLendo.size >= 4) return null;   // muitos grupos desconhecidos de uma vez: não consulta em rajada (a próxima leitura geral resolve)
   if (!grupoLendo.has(gid)) grupoLendo.set(gid, sock.groupMetadata(gid).then(g => grupoRegistrar(g, 'mensagem')).catch(e => { log('grupo: não consegui ler', gid, e.message); gruposCli.grupos[gid] = Object.assign(gruposCli.grupos[gid] || { id: gid, desde: Date.now() }, { membros: [], erroEm: Date.now() }); return null; }).finally(() => grupoLendo.delete(gid)));
   return grupoLendo.get(gid);
 }
@@ -6530,7 +6540,9 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           const fz = new Set([].concat(q.feito || [])); let mud = 0;
           for (const x of (estado.pedidosEquipe || [])) if (fz.has(x.id) && !x.feito) { x.feito = true; x.feitoEm = new Date().toISOString(); mud++; }
           if (mud) salvarEstado();
-          return json(res, { ok: true, marcados: mud, abertos: (estado.pedidosEquipe || []).filter(x => !x.feito), recentes: (estado.pedidosEquipe || []).slice(-15) });
+          // 14/12/2026: {"gruposDesde": <ISO ou ms>} devolve quantas mensagens novas há nos grupos de clientes desde então (o gerente só chama a ação "grupos" quando houver)
+          let gc; if (q.gruposDesde) { const gd = Number(q.gruposDesde) || Date.parse(q.gruposDesde) || 0, gl = Object.values(gruposCli.grupos).filter(r => r.cliente && !r.saiu).map(r => ({ id: r.id, nome: r.nome, novas: (gruposCli.msgs[r.id] || []).filter(m => m.ts > gd).length })).filter(x => x.novas); gc = { desde: gd, novas: gl.reduce((a, x) => a + x.novas, 0), grupos: gl }; }
+          return json(res, { ok: true, marcados: mud, abertos: (estado.pedidosEquipe || []).filter(x => !x.feito), recentes: (estado.pedidosEquipe || []).slice(-15), gruposClientes: gc });
         }
         else if (ac === 'ensaio') {   // texto = JSON {msgs:[...], nome, audio} começa; sem msgs devolve o andamento
           let p = {}; try { p = JSON.parse(String(b.texto || '{}')); } catch (e) { }
