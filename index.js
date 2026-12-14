@@ -2997,6 +2997,7 @@ async function processar(jid) {
   const f = filas.get(jid);
   if (!f) return;
   f.timer = null;
+  unirDoNumero(jid, f.telefone);   // 14/12/2026: a conversa que o servidor abriu pelo número (Messenger -> WhatsApp) entra nesta antes da resposta
   const emTeste = !!(estado.teste && estado.teste.ativo);
   if (emTeste) {                                                             // modo teste: responde SÓ os números de teste, como se fossem clientes
     if (!ehNumeroTeste(jid, f.telefone)) { filas.delete(jid); return; }   // cliente de verdade: fica devendo e é respondido quando o teste acabar
@@ -4515,19 +4516,37 @@ function unirDuplicadas() {   // mesma pessoa em duas conversas (número e códi
     const t8 = pnj.split('@')[0].replace(/\D/g, '').slice(-8); if (t8.length < 8) continue;
     const alvo = Object.keys(chats).find(k => k !== pnj && k.endsWith('@lid') && String(chats[k].telefone || pnDe(k).split('@')[0] || '').replace(/\D/g, '').endsWith(t8));
     if (!alvo) continue;
-    try {
-      const juntos = [...lerEsp(alvo)]; const ids = new Set(juntos.map(x => x.id));
-      for (const x of lerEsp(pnj)) if (!x.id || !ids.has(x.id)) juntos.push(x);
-      juntos.sort((a, b) => a.ts - b.ts); gravarJson(arqEsp(alvo), juntos.slice(-1000));
-      const a = chats[alvo], b = chats[pnj];
-      if ((b.ult || 0) > (a.ult || 0)) { a.ult = b.ult; a.ultTexto = b.ultTexto; a.ultAutor = b.ultAutor; }
-      if (!a.telefone && b.telefone) a.telefone = b.telefone; if (!a.nome && b.nome) a.nome = b.nome;
-      delete chats[pnj]; try { fs.unlinkSync(arqEsp(pnj)); } catch (e) { }
-      n++;
-    } catch (e) { log('unir conversas', e.message); }
+    try { unirPar(pnj, alvo); n++; } catch (e) { log('unir conversas', e.message); }
   }
-  if (n) { salvarChats(); log('conversas duplicadas unidas:', n); }
+  if (n) { salvarChats(); salvarEstado(); log('conversas duplicadas unidas:', n); }
   return n;
+}
+// 14/12/2026 (conferência geral; casos Karla, Aline e Veronica): quando o servidor chama o cliente pelo número (Messenger -> WhatsApp) e a resposta dele
+// chega pelo código interno (@lid), ficavam duas conversas: a assistente não via o que já tinha sido dito e recomeçava com a abertura de lead novo.
+// unirPar leva TUDO da conversa do número para a do código: o espelho, a conversa que a IA lê, o que veio do Messenger e o que estava guardado por conversa.
+const UNIR_CAMPOS = ['telefone', 'nome', 'messenger', 'anuncio', 'anuncioAtual', 'imovel'];
+const UNIR_ESTADO = ['pausas', 'visitas', 'retornos', 'sim', 'retomadas', 'visitasPassadas', 'travaFgts', 'testeAudio', 'reagidos', 'prefAudio', 'jaComprouAvisado', 'fundoUlt', 'distUlt'];
+function unirPar(pnj, alvo) {
+  const juntos = [...lerEsp(alvo)]; const ids = new Set(juntos.map(x => x.id));
+  for (const x of lerEsp(pnj)) if (!x.id || !ids.has(x.id)) juntos.push(x);
+  juntos.sort((a, b) => a.ts - b.ts); gravarJson(arqEsp(alvo), juntos.slice(-1000));
+  const cp = lerConv(pnj);
+  if (cp.length) { const ca = lerConv(alvo), mids = new Set(ca.map(x => x.mid).filter(Boolean)); gravarJson(arqConv(alvo), [...cp.filter(x => !x.mid || !mids.has(x.mid)), ...ca].sort((x, y) => (x.ts || 0) - (y.ts || 0)).slice(-200)); }
+  const a = chats[alvo], b = chats[pnj];
+  if ((b.ult || 0) > (a.ult || 0)) { a.ult = b.ult; a.ultTexto = b.ultTexto; a.ultAutor = b.ultAutor; }
+  for (const k of UNIR_CAMPOS) if ((a[k] == null || a[k] === '') && b[k] != null && b[k] !== '') a[k] = b[k];
+  for (const m of UNIR_ESTADO) { const o = estado[m]; if (o && typeof o === 'object' && o[pnj] != null) { if (o[alvo] == null) o[alvo] = o[pnj]; delete o[pnj]; } }
+  delete chats[pnj]; try { fs.unlinkSync(arqEsp(pnj)); } catch (e) { } try { fs.unlinkSync(arqConv(pnj)); } catch (e) { }
+}
+function unirDoNumero(jid, telefone) {   // antes de responder: a conversa do código (@lid) tem uma gêmea aberta pelo número?
+  try {
+    if (!String(jid || '').endsWith('@lid') || !chats[jid]) return false;
+    const t8 = String(chats[jid].telefone || pnDe(jid).split('@')[0] || telefone || '').replace(/\D/g, '').slice(-8); if (t8.length < 8) return false;
+    const pnj = Object.keys(chats).find(k => k !== jid && k.endsWith('@s.whatsapp.net') && k.split('@')[0].replace(/\D/g, '').slice(-8) === t8);
+    if (!pnj || ocupado.has(pnj)) return false;
+    unirPar(pnj, jid); salvarChats(); salvarEstado(); log('conversa do número unida à do código antes de responder', pnj.split('@')[0], '->', jid.split('@')[0]);
+    return true;
+  } catch (e) { log('unir do número', e.message); return false; }
 }
 // ---------- arquivamento automático (23/11/2026, Djhonata) ----------
 // Todo dia às 22h: primeiro atualiza as etiquetas pelo último status que o CRM mandou, depois arquiva quem já comprou ou desistiu,
