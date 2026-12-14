@@ -1330,8 +1330,8 @@ let gruposCliTimer = null;
 function salvarGruposCli() { clearTimeout(gruposCliTimer); gruposCliTimer = setTimeout(() => { try { gravarJson(GRUPOS_F, gruposCli); } catch (e) { log('grupos de clientes: gravar', e.message); } }, 1500); }
 const RE_GRUPO_CLIENTE = /\b(?:casa|geminad[oa]s?|imovel|residencial|apartamento|apto|sobrado|terreno|unidade)\b/;   // nome do grupo, já sem acento e em minúsculas
 const CRM_CLIENTE = ['novo', 'atendimento', 'visita', 'negociacao', 'fechado', 'perdido', 'pausado', 'desistiu', 'semperfil'], NEGOCIO_ATIVO = ['negociacao', 'visita', 'fechado'];
-const GRUPO_CLI_MAX = 12, GRUPO_MSGS_MAX = 400, GRUPO_AUDIOS_DIA = 80;
-const grupoLendo = new Map(), grupoRelerTimers = new Map(), grupoAudios = { dia: '', n: 0 };
+const GRUPO_CLI_MAX = 12, GRUPO_MSGS_MAX = 400, GRUPO_AUDIOS_DIA = 80, GRUPO_MIDIAS_DIA = 200;
+const grupoLendo = new Map(), grupoRelerTimers = new Map(), grupoAudios = { dia: '', n: 0 }, grupoMidias = { dia: '', n: 0 };
 let grupoRelerFila = Promise.resolve(); const GRUPO_RELER_INTERVALO = 3000;
 let salvarLidTimer = null;
 function ligarLid(lid, pn) {
@@ -5351,10 +5351,19 @@ async function grupoReceber(m, tipoUpsert) {   // mensagem de grupo: só GUARDA,
   if (lista.length > GRUPO_MSGS_MAX) lista.splice(0, lista.length - GRUPO_MSGS_MAX);
   r.ult = Math.max(r.ult || 0, ts); if (!m.key.fromMe) r.ultOutros = Math.max(r.ultOutros || 0, ts);
   salvarGruposCli();
+  const recente = Date.now() - ts < (tipoUpsert === 'append' ? JANELA_ATRASADA : 180e3), dia = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+  // 14/12/2026 (o Djhonata pediu às clientes os documentos pelo grupo): foto e PDF de grupo de cliente ficam GUARDADOS, como nas conversas, para irem para o card. Vídeo e figurinha não.
+  if ((tipo === 'image' || tipo === 'document') && recente && tipoUpsert !== 'historico') {
+    if (grupoMidias.dia !== dia) { grupoMidias.dia = dia; grupoMidias.n = 0; }
+    if (grupoMidias.n < GRUPO_MIDIAS_DIA) {
+      grupoMidias.n++;
+      const md = await guardarMidia(m, x, tipo);   // tem o próprio try/catch e o limite de 25 MB; devolve null se não baixou
+      if (md && md.arquivo) { reg.midia = path.basename(md.arquivo); reg.mime = md.mime || undefined; reg.tam = (md.buf && md.buf.length) || undefined; salvarGruposCli(); }
+    } else log('grupo de cliente: limite de arquivos do dia', r.nome || gid);
+  }
   // áudio: transcreve (como nas conversas), sem guardar o arquivo. Só o que acabou de chegar e até um limite por dia
-  const recente = Date.now() - ts < (tipoUpsert === 'append' ? JANELA_ATRASADA : 180e3);
   if (tipo === 'audio' && recente && tipoUpsert !== 'historico' && (ELEVEN_KEY || GEMINI_KEY)) {
-    const seg = Number((x.audioMessage && x.audioMessage.seconds) || 0), dia = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+    const seg = Number((x.audioMessage && x.audioMessage.seconds) || 0);
     if (grupoAudios.dia !== dia) { grupoAudios.dia = dia; grupoAudios.n = 0; }
     if ((!seg || seg <= 600) && grupoAudios.n < GRUPO_AUDIOS_DIA) {
       grupoAudios.n++;
@@ -5363,6 +5372,13 @@ async function grupoReceber(m, tipoUpsert) {   // mensagem de grupo: só GUARDA,
     }
   }
 }
+function grupoMidiasDe(gid, desde, n) {   // fotos e PDFs guardados de um grupo de cliente; o arquivo se baixa com a ação midia (texto = arquivo)
+  const d = Number(desde) || Date.parse(desde || '') || 0, q = Math.min(200, (n === true ? 0 : Number(n)) || 80);
+  return (gruposCli.msgs[gid] || []).filter(m => m.midia && m.ts >= d).slice(-q).map(m => {
+    let tam = m.tam || 0; if (!tam) { try { tam = fs.statSync(path.join(MIDIA, path.basename(m.midia))).size; } catch (e) { } }
+    return { id: m.id, ts: m.ts, papel: m.papel, tel8: m.t8 || '', nome: m.nome || '', tipo: m.tipo || '', texto: m.texto || '', nomeArquivo: m.arquivo || '', arquivo: m.midia, mime: m.mime || '', tam };
+  });
+}
 function gruposDoTel8(t8) { t8 = String(t8 || ''); return t8.length === 8 ? Object.values(gruposCli.grupos).filter(r => r.cliente && !r.saiu && (r.membros || []).some(m => m.t8 === t8)) : []; }
 function grupoUltDoTel8(t8) { return Math.max(0, ...gruposDoTel8(t8).map(r => r.ult || 0)); }
 function grupoTexto(r, desde, n) {   // o grupo em texto compacto, para análise (mesmo formato das conversas)
@@ -5370,7 +5386,7 @@ function grupoTexto(r, desde, n) {   // o grupo em texto compacto, para análise
   const ms = (gruposCli.msgs[r.id] || []).filter(m => !desde || m.ts >= desde).slice(-n);
   const quem = (r.membros || []).map(m => (m.nome || 'sem nome') + (m.t8 ? ' ' + m.t8 : '') + (m.equipe ? ' (corretor Euro)' : (m.t8 && (estado.crmStatus || {})[m.t8]) ? ' (CRM: ' + estado.crmStatus[m.t8] + ')' : ' (sem card)')).join(', ');
   return '--- GRUPO "' + (r.nome || '') + '" | ' + r.id + ' | participantes: ' + (quem || 'ninguém') + '\n'
-    + (ms.length ? ms.map(m => hm(m.ts) + ' [' + (m.papel === 'voce' ? 'voce' : m.papel + (m.nome ? ' ' + m.nome : '') + (m.t8 ? ' ' + m.t8.slice(-4) : '')) + (m.tipo ? ':' + m.tipo : '') + (m.marcou ? ':marcou o Djhonata' : '') + '] ' + (m.arquivo ? '(' + m.arquivo + ') ' : '') + String(m.texto || (m.tipo === 'audio' ? '(áudio sem transcrição)' : '')).replace(/\s*\n+\s*/g, ' / ').slice(0, m.tipo === 'audio' ? 2500 : 700)).join('\n') : '(sem mensagem guardada neste período)');
+    + (ms.length ? ms.map(m => hm(m.ts) + ' [' + (m.papel === 'voce' ? 'voce' : m.papel + (m.nome ? ' ' + m.nome : '') + (m.t8 ? ' ' + m.t8.slice(-4) : '')) + (m.tipo ? ':' + m.tipo : '') + (m.marcou ? ':marcou o Djhonata' : '') + '] ' + (m.arquivo ? '(' + m.arquivo + ') ' : '') + (m.midia ? '{guardado: ' + m.midia + '} ' : '') + String(m.texto || (m.tipo === 'audio' ? '(áudio sem transcrição)' : '')).replace(/\s*\n+\s*/g, ' / ').slice(0, m.tipo === 'audio' ? 2500 : 700)).join('\n') : '(sem mensagem guardada neste período)');
 }
 function mesmoNegocioDoGrupo(jid, t8) {   // quem NÃO tem card próprio e está no grupo de um cliente com negócio em andamento: devolve o telefone (8 dígitos) desse cliente
   t8 = String(t8 || '').replace(/\D/g, '').slice(-8);
@@ -6165,6 +6181,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
         else if (ac === 'grupos') {   // 13/12/2026: grupos do WhatsApp. Sem texto: lista os grupos. {"id": "<grupo>"}: participantes. on = true com {"familia": ["<id>", ...]}: define os grupos da família
           // 14/12/2026: grupos de CLIENTES. {"clientes": true, "desde": "<ISO>", "msgs": N}: o que foi falado neles desde então, em texto. {"id": "<grupo>", "msgs": N}: as últimas mensagens de um grupo.
           // on = true com {"cliente": {"<id>": true | false | null}}: marca à mão (null volta a decidir sozinho pelo nome e pelos participantes)
+          // {"id": "<grupo>", "midias": true, "desde": "<ISO>"}: fotos e PDFs guardados daquele grupo (o arquivo vem pela ação midia, texto = arquivo)
           if (!sock || !conectado) return json(res, { erro: 'WhatsApp desconectado' }, 409);
           let p = {}; try { p = JSON.parse(b.texto || '{}') || {}; } catch (e) { }
           const grupos = (await sock.groupFetchAllParticipating()) || {};
@@ -6195,7 +6212,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
               return { tel8: x.t8, nome: c.nome || contatos[x.lid] || contatos[x.pn] || '', conversa: !!chats[jid], ult: c.ult || 0, arquivada: !!c.arquivado, etiquetas: jid ? etiquetasDe(jid).map(e => e.nome) : [], crm: x.t8 ? (estado.crmStatus || {})[x.t8] || '' : '', equipe: !!(x.t8 && (estado.equipe || []).includes(x.t8)), familia: ehFamilia(jid, x.t8) };
             });
             const rg = gruposCli.grupos[g.id] || { id: g.id };
-            return json(res, { ok: true, id: g.id, nome: String(g.subject || ''), total: itens.length, itens, cliente: !!rg.cliente, principal: grupoPrincipal(rg), mensagens: p.msgs ? grupoTexto(rg, 0, Math.min(200, Number(p.msgs) || 40)) : undefined });
+            return json(res, { ok: true, id: g.id, nome: String(g.subject || ''), total: itens.length, itens, cliente: !!rg.cliente, principal: grupoPrincipal(rg), mensagens: p.msgs ? grupoTexto(rg, 0, Math.min(200, Number(p.msgs) || 40)) : undefined, midias: p.midias ? grupoMidiasDe(g.id, p.desde, p.midias) : undefined });
           }
           const fam = new Set(((estado.familia || {}).grupos || []).map(x => x.id));
           return json(res, { ok: true, familia: [...fam], telefones: ((estado.familia || {}).tels || []).length, clientes: Object.values(gruposCli.grupos).filter(r => r.cliente && !r.saiu).length, grupos: Object.values(grupos).map(g => ({ id: g.id, nome: String(g.subject || ''), n: (g.participants || []).length, familia: fam.has(g.id), cliente: !!(gruposCli.grupos[g.id] || {}).cliente, ult: (gruposCli.grupos[g.id] || {}).ult || 0 })).sort((a, z) => a.nome.localeCompare(z.nome)) });
