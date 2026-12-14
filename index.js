@@ -2253,14 +2253,18 @@ function aplicarTravas(f, t, teste) {   // 13/12/2026 (Igor, programador): teste
       if (!tv || tv.on === false || !tv.re) continue;
       if (!new RegExp(tv.re, 'i').test(t)) continue;
       if (tv.cliente) { const uc = typeof f.ultCli === 'string' ? f.ultCli : String(((lerEsp(f.jid).filter(m => m.autor === 'cliente').pop()) || {}).texto || ''); if (!new RegExp(tv.cliente, 'i').test(uc)) continue; }
-      if (tv.acao === 'trocar') t = String(t).replace(new RegExp(tv.re, 'gi'), String(tv.por || ''));
-      else if (tv.acao === 'tirar') { const sem = String(t).replace(new RegExp('(?:[^.!?\\n]|\\.(?=\\d))*(?:' + tv.re + ')(?:[^.!?\\n]|\\.(?=\\d))*(?:[.!?](?!\\d))*[ \\t]*', 'gi'), '').trim();   /* 10/12/2026 (Igor, programador): ponto do milhar não corta a frase */ t = sem.length >= 8 ? sem : String(tv.substituto || 'Me dá um minuto que eu confiro aqui e já te falo ✅'); }
+      // 14/12/2026 (Igor, programador): caso Maria Leonor: a trava mexia no texto todo e quebrava o [[tts:...]] (vazou '[[tts:' e ']]' ao cliente); agora age dentro e fora de cada bloco de áudio, sem tocar na marcação
+      const porPartes = (fn) => String(t).split(/(\[\[tts:[\s\S]*?\]\])/).map(pt => { const mt = /^\[\[tts:([\s\S]*?)\]\]$/.exec(pt); if (!mt) return fn(pt); const d = fn(mt[1]).replace(/\[\[\s*tts\s*:|\]\]/gi, '').trim(); return d ? '[[tts:' + d + ']]' : ''; }).join('');
+      if (tv.acao === 'trocar') t = porPartes(x => x.replace(new RegExp(tv.re, 'gi'), String(tv.por || '')));
+      else if (tv.acao === 'tirar') { const sem = porPartes(x => x.replace(new RegExp('(?:[^.!?\\n]|\\.(?=\\d))*(?:' + tv.re + ')(?:[^.!?\\n]|\\.(?=\\d))*(?:[.!?](?!\\d))*[ \\t]*', 'gi'), (m) => /^\s/.test(m) ? ' ' : '').replace(/[ \t]{2,}/g, ' ')).trim();   /* 10/12/2026 (Igor, programador): ponto do milhar não corta a frase */ t = sem.replace(/\[\[tts:|\]\]/g, '').trim().length >= 8 ? sem : String(tv.substituto || 'Me dá um minuto que eu confiro aqui e já te falo ✅'); }
       if (teste) continue;
       if (tv.avisar || tv.acao === 'avisar') { estado.avisos = [...(estado.avisos || []), { id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), ts: Date.now(), jid: f.jid, nome: f.nome || '', telefone: f.telefone || '', texto: ('Trava do gerente "' + (tv.id || tv.re) + '": ' + String(tv.motivo || '')).slice(0, 600), tipo: 'duvida', auto: true }].slice(-80); salvarEstado(); }
       tv.vezes = (tv.vezes || 0) + 1; tv.ultima = Date.now(); log('trava do gerente', tv.id || tv.re, f.telefone || f.jid);
     } catch (e) { log('trava do gerente inválida', tv && tv.id, e.message); }
   }
   if (!teste) try { gravarJson(TRAVAS_ARQ, travasGerente); } catch (e) { }
+  // 14/12/2026 (Igor, programador): segurança: se sobrar '[[tts:' sem fechar ou ']]' solto, tira a marcação quebrada em vez de mandar ao cliente
+  try { const blocos = []; let y = String(t).replace(/\[\[(?:tts|cita|reagir):[^\[\]]*?\]\]/gi, m => '\u0001' + (blocos.push(m) - 1) + '\u0002'); if (/\[\[\s*tts\s*:|\]\]/i.test(y)) { y = y.replace(/\[\[\s*tts\s*:|\]\]/gi, ''); t = y.replace(/\u0001(\d+)\u0002/g, (m, i) => blocos[+i]); log('travas: marcação de áudio quebrada tirada', f.telefone || f.jid); } } catch (e) { }
   return t;
 }
 // 10/12/2026 (Igor, programador): imóvel pronto ou com entrega em até 3 meses é tratado como pronto (regra de 03/12/2026): sai a frase de obra/parcela até a entrega
