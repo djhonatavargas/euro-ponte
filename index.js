@@ -4537,6 +4537,18 @@ function unirDuplicadas() {   // mesma pessoa em duas conversas (número e códi
 // e a que vai é marcada como lida antes. "Não lida" para o servidor = o cliente escreveu depois da última vez em que ele viu (celular, CRM)
 // ou em que o servidor marcou como lida.
 function naoLidaServidor(jid) { const c = chats[jid] || {}; return (c.naoLidas || 0) > 0 || ((c.ultCliente || 0) > (c.lidoEm || 0) && Date.now() - (c.ultCliente || 0) < 30 * 864e5); }
+// 14/12/2026 (Djhonata: "57 não arquivaram (tente de novo)"; "preciso que organize"): o painel passa a dizer POR QUE a conversa não lida fica fora do arquivo,
+// para a tela mostrar o motivo e ele decidir. O motivo fica guardado por 5 minutos (ou até a conversa mudar), porque o painel monta a lista toda a cada chamada.
+const seguraCache = new Map();
+function seguraDe(jid) {
+  const c = chats[jid]; if (!c || c.arquivado || !naoLidaServidor(jid)) return '';
+  const k = (c.ult || 0) + '|' + (c.lidoEm || 0) + '|' + (c.naoLidas || 0), h = seguraCache.get(jid), agora = Date.now();
+  if (h && h.k === k && agora - h.em < 5 * 60e3) return h.v;
+  let v = ''; try { v = motivoNaoLer(jid) || ''; } catch (e) { }
+  if (seguraCache.size > 3000) seguraCache.clear();
+  seguraCache.set(jid, { k, v, em: agora });
+  return v;
+}
 function catArquivo(jid) { const k = catArquivoBase(jid); return k && naoLidaServidor(jid) && motivoNaoLer(jid) ? '' : k; }
 function catArquivoBase(jid) {
   if (!jidValido(jid) || ehDono(pnDe(jid) || jid)) return '';
@@ -6035,15 +6047,17 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           return json(res, { ok: true, desarquivando: quais.length, marcandoLidas: resto.length, modo: p.modo === 'todas' ? 'todas' : 'precisam' });
         }
         else if (ac === 'arquivar') {
-          let alvos = []; try { alvos = JSON.parse(b.texto || '[]'); } catch (e) { }
+          let alvos = [], forcar = false; try { alvos = JSON.parse(b.texto || '[]'); } catch (e) { }
+          // 14/12/2026: texto {"jids": [...], "forcar": true} = ele marcou na tela, vendo o motivo, que quer arquivar mesmo a não lida. Aí vai (marcada como lida antes).
+          if (alvos && !Array.isArray(alvos) && Array.isArray(alvos.jids)) { forcar = alvos.forcar === true; alvos = alvos.jids; }
           if (!Array.isArray(alvos)) alvos = []; if (jidValido(jid)) alvos.push(jid);
           const ok = [], falhas = [];
           const validos = alvos.filter(jidValido), pulados = [];
           for (const j of validos) {
-            if (b.on && validos.length > 1 && naoLidaServidor(j) && motivoNaoLer(j)) { pulados.push(j); continue; }   // 12/12/2026: em lote, a conversa não lida que precisa dele não vai para o arquivo
+            if (b.on && validos.length > 1 && !forcar && naoLidaServidor(j) && motivoNaoLer(j)) { pulados.push(j); continue; }   // 12/12/2026: em lote, a conversa não lida que precisa dele não vai para o arquivo
             try { if (b.on) { try { await marcarLidaWhats(j); } catch (e) { } } await arquivarChat(j, b.on); ok.push(j); } catch (e) { falhas.push(j + ': ' + e.message); } await new Promise(r => setTimeout(r, 350));
           }
-          log(b.on ? 'arquivadas' : 'desarquivadas', ok.length, 'conversas', pulados.length ? '| ' + pulados.length + ' não lidas que precisam dele ficaram fora' : '', falhas.length ? 'falhas ' + falhas.length : '');
+          log(b.on ? 'arquivadas' : 'desarquivadas', ok.length, 'conversas', b.on && forcar ? '(mesmo não lidas, marcadas por ele)' : '', pulados.length ? '| ' + pulados.length + ' não lidas que precisam dele ficaram fora' : '', falhas.length ? 'falhas ' + falhas.length : '');
           const o = { feitos: ok.length, falhas }; if (pulados.length) o.pulados = pulados.length;
           if (!alvos.length) o.falhas.push('nenhuma conversa');
           b._resultado = o;
@@ -6680,6 +6694,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
         const todos = Object.keys(chats).map(chatPublico);
         const out = { estado: estadoPublico(), classif, etiquetando, etiquetas: Object.entries(etq.labels).filter(([, l]) => !l.apagada).map(([id, l]) => ({ id, nome: l.nome, cor: l.cor })), totais: { ativos: todos.filter(c => !c.arquivado).length, arquivados: todos.filter(c => c.arquivado).length },
           chats: todos.filter(c => verArq ? c.arquivado : !c.arquivado).sort((a, b) => b.ult - a.ult).slice(0, 400) };
+        if (!verArq) for (const c of out.chats) { const sg = seguraDe(c.jid); if (sg) c.segura = sg; }   // 14/12/2026: motivo de a não lida ficar fora do arquivo
         if (b._resultado) out.resultado = b._resultado;
         if (jidValido(jid)) { out.chat = chatPublico(jid); out.msgs = lerEsp(jid).slice(-60).map(m => ({ id: m.id, autor: m.autor, tipo: m.tipo, texto: m.texto, ts: m.ts, rotina: m.rotina || undefined, transc: m.transc || undefined, voz: m.voz || undefined, ordem: m.ordem || undefined, followup: m.followup || undefined })); }
         if (ultimoQR && !conectado) { try { out.qr = await QRCode.toString(ultimoQR, { type: 'svg', margin: 1, width: 240 }); } catch (e) { } }
