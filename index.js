@@ -2840,10 +2840,11 @@ async function aoReceber(m, tipoUpsert) {
   if (tipoUpsert !== 'notify' && !atrasada) return;
 
   const dono = telefone && normal(telefone) === normal(DONO);
+  // 15/12/2026 (Djhonata): o captador respondeu a pergunta que a Euro mandou: fica guardado para o Heitor e ninguém responde ao captador.
+  // Vem ANTES do bloqueio: corretor da Euro está na lista de bloqueados do CRM, e a resposta do Ricardo (15/12, 15h42) se perdeu por isso.
+  if (!dono && !autoResp) { try { if (capResposta(jid, telefone, texto, tipo, m._transc, ts)) return; } catch (e) { log('resposta do captador', e.message); } }
   if (!dono && telefone && lerBloqueados().has(normal(telefone))) { log('bloqueado, ignorado', telefone); return; }
   if (autoResp && !dono) { log('resposta automática de conta comercial: não conta como conversa', telefone || jid); return; }
-  // 15/12/2026 (Djhonata): o captador respondeu a pergunta que a Euro mandou: fica guardado para o Heitor e ninguém responde ao captador
-  if (!dono) { try { if (capResposta(jid, telefone, texto, tipo, m._transc, ts)) return; } catch (e) { log('resposta do captador', e.message); } }
   // 02/12/2026 (Djhonata, caso Cleia, Teixeira XIII apto 302): cliente que JÁ COMPROU não é atendido pela assistente.
   // Sinais: contato salvo na agenda com o imóvel comprado ("Residencial X - Apto 302") ou o cliente dizendo que já comprou com ele.
   // A assistente fica quieta nessa conversa e avisa o Djhonata uma vez; ele assume (ou escreve #bot para liberar).
