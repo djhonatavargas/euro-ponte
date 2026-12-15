@@ -2004,6 +2004,65 @@ function audiosDoDono() {   // áudios que o próprio Djhonata gravou no celular
   }
   return out.sort((a, b) => b.ts - a.ts);
 }
+// 15/12/2026 (Djhonata: "deixa o áudio da Bia extremamente idêntico ao meu"): clone PROFISSIONAL da voz dele na ElevenLabs, com os áudios que ele mesmo gravou no celular para clientes
+function audiosDoDonoPro() {   // fora grupos e o chat dele com a assistente (lá tem áudio de outras pessoas)
+  const out = [], vistos = new Set();
+  for (const jid of Object.keys(chats)) {
+    if (!jidValido(jid) || jid.endsWith('@g.us') || ehDono(pnDe(jid) || jid)) continue;
+    for (const m of lerEsp(jid)) {
+      if (m.autor !== 'celular' || m.tipo !== 'audio' || !m.arquivo) continue;
+      const f = path.join(MIDIA, path.basename(m.arquivo)); if (vistos.has(f)) continue; vistos.add(f);
+      let seg = 0; try { seg = duracaoOgg(fs.readFileSync(f)); } catch (e) { continue; }
+      if (seg >= 6 && seg <= 900) out.push({ f, seg, ts: m.ts || 0, jid, txt: m.texto ? 1 : 0 });
+    }
+  }
+  return out.sort((a, b) => b.ts - a.ts);
+}
+function ffmpegBuf(args, ms = 600000) {   // sem travar o servidor enquanto o ffmpeg trabalha
+  return new Promise((ok, no) => { require('child_process').execFile('ffmpeg', args, { encoding: 'buffer', maxBuffer: 300e6, timeout: ms }, (e, out, err) => (e ? no(new Error('ffmpeg: ' + String(err || e.message).slice(0, 300))) : ok(out))); });
+}
+async function elevenJson(metodo, caminho, corpo) {
+  const h = { 'xi-api-key': ELEVEN_KEY }; let body;
+  if (corpo && typeof corpo.append === 'function') body = corpo; else if (corpo !== undefined) { h['content-type'] = 'application/json'; body = JSON.stringify(corpo); }
+  const r = await fetch('https://api.elevenlabs.io' + caminho, { method: metodo, headers: h, body });
+  const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (e) { }
+  if (!r.ok) throw new Error('ElevenLabs ' + r.status + ' ' + t.slice(0, 300));
+  return j === null ? t : j;
+}
+async function vozProCriar(opc = {}) {   // cria a voz profissional e sobe os áudios em blocos de uns 10 minutos, com o volume igualado
+  if (!temFfmpeg()) throw new Error('o servidor não tem ffmpeg para juntar os áudios');
+  const todos = audiosDoDonoPro(), maxSeg = Math.max(30, Math.min(180, Number(opc.maxMin) || 180)) * 60;
+  const usar = []; let soma = 0; for (const a of todos) { if (soma >= maxSeg) break; usar.push(a); soma += a.seg; }
+  if (soma < 30 * 60) throw new Error(`achei só ${Math.round(soma / 60)} minutos de áudios gravados por você (o clone profissional pede pelo menos 30)`);
+  const blocos = []; let b = [], sb = 0;
+  for (const a of usar) { b.push(a); sb += a.seg; if (sb >= 600 || b.length >= 60) { blocos.push(b); b = []; sb = 0; } }
+  if (b.length) { if (sb < 120 && blocos.length && blocos[blocos.length - 1].length + b.length <= 80) blocos[blocos.length - 1].push(...b); else blocos.push(b); }
+  const v = await elevenJson('POST', '/v1/voices/pvc', { name: 'Djhonata (profissional)', language: 'pt', description: 'Clone profissional com áudios reais do Djhonata no WhatsApp, para a assistente da Euro' });
+  if (!v || !v.voice_id) throw new Error('a ElevenLabs não devolveu a voz profissional');
+  estado.vozPro = { id: v.voice_id, status: 'subindo', em: Date.now(), blocos: blocos.length, segundos: Math.round(soma), audios: usar.length, ruido: opc.ruido !== false, amostras: [] }; salvarEstado();
+  log('voz profissional criada; subindo', blocos.length, 'blocos,', Math.round(soma / 60), 'min');
+  for (let i = 0; i < blocos.length; i++) {
+    const bl = blocos[i], args = ['-hide_banner', '-loglevel', 'error'];
+    bl.forEach(a => args.push('-i', a.f));
+    args.push('-filter_complex', bl.map((_, k) => `[${k}:a]loudnorm=I=-20:TP=-3:LRA=11,aformat=sample_rates=44100:channel_layouts=mono[n${k}]`).join(';') + ';' + bl.map((_, k) => `[n${k}]`).join('') + `concat=n=${bl.length}:v=0:a=1[s]`, '-map', '[s]', '-ac', '1', '-ar', '44100', '-c:a', 'libmp3lame', '-b:a', '192k', '-f', 'mp3', 'pipe:1');
+    const mp3 = await ffmpegBuf(args);
+    if (!mp3 || mp3.length < 20000) throw new Error('bloco ' + (i + 1) + ' saiu vazio');
+    const fd = new FormData(), nome = `djhonata-${String(i + 1).padStart(2, '0')}.mp3`;
+    fd.append('remove_background_noise', estado.vozPro.ruido ? 'true' : 'false');
+    fd.append('files', new Blob([mp3], { type: 'audio/mpeg' }), nome);
+    const rs = await elevenJson('POST', `/v1/voices/pvc/${v.voice_id}/samples`, fd);
+    (Array.isArray(rs) ? rs : []).forEach(s => estado.vozPro.amostras.push({ id: s.sample_id, nome: s.file_name || nome, seg: Math.round(s.duration_secs || bl.reduce((t, a) => t + a.seg, 0)) }));
+    estado.vozPro.subidos = i + 1; estado.vozPro.em = Date.now(); salvarEstado();
+  }
+  estado.vozPro.status = 'amostras prontas'; estado.vozPro.em = Date.now(); salvarEstado();
+  log('voz profissional: amostras no ar', estado.vozPro.amostras.length);
+  return estado.vozPro;
+}
+function semFalas(o, n = 0) {   // tira as listas grandes (falas de cada trecho) do retorno da ElevenLabs
+  if (Array.isArray(o)) return n > 3 ? '[' + o.length + ' itens]' : o.slice(0, 12).map(x => semFalas(x, n + 1));
+  if (o && typeof o === 'object') { const r = {}; for (const k of Object.keys(o)) { if (/utterance|audio_base|preview/i.test(k)) continue; r[k] = semFalas(o[k], n + 1); } return r; }
+  return typeof o === 'string' ? o.slice(0, 200) : o;
+}
 async function clonarVoz() {
   if (!temFfmpeg()) throw new Error('o servidor não tem ffmpeg para juntar os áudios');
   const escolhidos = []; let total = 0;
@@ -5948,6 +6007,31 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           if (!rV.ok) return json(res, { erro: 'ElevenLabs ' + rV.status }, 502);
           const jV = await rV.json();
           return json(res, { ok: true, vozes: (jV.voices || []).map(v => ({ id: v.voice_id, nome: v.name, categoria: v.category, rotulos: v.labels || {}, descricao: String(v.description || '').slice(0, 120) })) });
+        } else if (ac === 'voz_pro') {   // 15/12/2026 (Djhonata): clone profissional da voz dele. texto = JSON { passo: inventario | criar | status | falantes | falantes_ver | escolher | treinar }
+          if (!ELEVEN_KEY) return json(res, { erro: 'sem chave da ElevenLabs' }, 409);
+          let pv = {}; try { pv = JSON.parse(String(b.texto || '{}')) || {}; } catch (e) { }
+          const passo = String(pv.passo || 'inventario'), vp = estado.vozPro || null;
+          try {
+            if (passo === 'inventario') {
+              const L = audiosDoDonoPro(), tot = L.reduce((t, a) => t + a.seg, 0), fx = { '6-15': 0, '15-30': 0, '30-60': 0, '60-180': 0, '180+': 0 };
+              L.forEach(a => { fx[a.seg < 15 ? '6-15' : a.seg < 30 ? '15-30' : a.seg < 60 ? '30-60' : a.seg < 180 ? '60-180' : '180+'] += Math.round(a.seg); });
+              const el = await lerEleven(true);
+              return json(res, { ok: true, audios: L.length, segundos: Math.round(tot), minutos: Math.round(tot / 6) / 10, segPorFaixa: fx, conversas: new Set(L.map(a => a.jid)).size, de: L.length ? new Date(Math.min(...L.map(a => a.ts))).toISOString() : null, ate: L.length ? new Date(Math.max(...L.map(a => a.ts))).toISOString() : null, comTexto: L.filter(a => a.txt).length, ffmpeg: temFfmpeg(), plano: el.plano || null, planoErro: el.erro || null, vozAtual: vozCfg().voz, vozNova: estado.vozNova || null, vozPro: vp });
+            }
+            if (passo === 'criar') {
+              if (vp && vp.status === 'subindo' && Date.now() - vp.em < 20 * 60e3) return json(res, { erro: 'já está subindo os áudios', vozPro: vp }, 409);
+              if (vp && vp.id && !pv.deNovo) return json(res, { erro: 'a voz profissional já existe (mande deNovo: true para criar outra)', vozPro: vp }, 409);
+              vozProCriar({ maxMin: pv.maxMin, ruido: pv.ruido }).catch(e => { estado.vozPro = Object.assign({}, estado.vozPro || {}, { status: 'erro', erro: String(e.message).slice(0, 300), em: Date.now() }); salvarEstado(); log('voz profissional:', e.message); });
+              return json(res, { ok: true, criando: true });
+            }
+            if (!vp || !vp.id) return json(res, { erro: 'a voz profissional ainda não foi criada', vozPro: vp }, 409);
+            if (passo === 'status') { const j = await elevenJson('GET', '/v1/voices/' + vp.id); return json(res, { ok: true, vozPro: vp, nome: j.name, categoria: j.category, treino: semFalas(j.fine_tuning || null), amostras: (j.samples || []).length }); }
+            if (passo === 'falantes') { const r = []; for (const a of vp.amostras || []) { try { await elevenJson('POST', `/v1/voices/pvc/${vp.id}/samples/${a.id}/separate-speakers`); r.push({ id: a.id, ok: true }); } catch (e) { r.push({ id: a.id, erro: String(e.message).slice(0, 160) }); } } return json(res, { ok: true, pedidos: r }); }
+            if (passo === 'falantes_ver') { const r = []; for (const a of vp.amostras || []) { try { r.push(Object.assign({ nome: a.nome, seg: a.seg }, semFalas(await elevenJson('GET', `/v1/voices/pvc/${vp.id}/samples/${a.id}/speakers`)))); } catch (e) { r.push({ id: a.id, erro: String(e.message).slice(0, 160) }); } } return json(res, { ok: true, amostras: r }); }
+            if (passo === 'escolher') { const r = []; for (const it of Array.isArray(pv.itens) ? pv.itens : []) { try { await elevenJson('POST', `/v1/voices/pvc/${vp.id}/samples/${it.amostra}`, { selected_speaker_ids: it.falantes }); r.push({ amostra: it.amostra, ok: true }); } catch (e) { r.push({ amostra: it.amostra, erro: String(e.message).slice(0, 160) }); } } return json(res, { ok: true, feitos: r }); }
+            if (passo === 'treinar') { const j = await elevenJson('POST', `/v1/voices/pvc/${vp.id}/train`, pv.modelo ? { model_id: String(pv.modelo) } : {}); estado.vozPro = Object.assign({}, vp, { status: 'treinando', treinoEm: Date.now() }); salvarEstado(); return json(res, { ok: true, resposta: semFalas(j) }); }
+            return json(res, { erro: 'passo desconhecido' }, 400);
+          } catch (e) { return json(res, { erro: String(e.message).slice(0, 300) }, 502); }
         } else if (ac === 'voz_info') {
           return json(res, { cfg: vozCfg(), padrao: VOZ_PADRAO, vozNova: estado.vozNova || null, teste: estado.vozTeste || null, clonagem: estado.vozClonagem || null, testando: testandoVoz, voz });
         } else if (ac === 'voz_teste') {   // manda as versões no WhatsApp do Djhonata (em segundo plano); texto = frase do teste ou JSON {fala, versoes}
