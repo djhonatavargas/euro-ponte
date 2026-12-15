@@ -2681,10 +2681,10 @@ async function capPerguntar(p, agora) {   // devolve { http, corpo }
   const its = Object.values(E.itens), doCap = its.filter(it => it && it.cod === cod);
   const aberta = doCap.find(it => it.ref === ref && it.status === 'enviada' && agora - it.em < CAP_ABERTA_DIAS * 864e5);
   if (aberta) return nao('já tem pergunta aberta a este captador sobre este imóvel: uma mensagem só', { id: aberta.id, enviadaEm: new Date(aberta.em).toISOString(), sabido: sab });
-  const recente = doCap.find(it => it.ref === ref && agora - it.em < CAP_MESMO_IMOVEL_DIAS * 864e5);
+  const recente = doCap.find(it => it.ref === ref && it.status !== 'anulada' && agora - it.em < CAP_MESMO_IMOVEL_DIAS * 864e5);
   if (recente) return nao('este captador já recebeu pergunta sobre este imóvel há menos de ' + CAP_MESMO_IMOVEL_DIAS + ' dias', { id: recente.id, sabido: sab });
   const texto = capTexto(nomeIm, ref, perguntas);
-  if (p.simular) return { http: 200, corpo: { ok: true, simulado: true, texto, para: { nome: cap.nome, final: tel.slice(-4) }, imovel: nomeIm, horario: capHorario(agora), sabido: sab } };
+  if (p.simular) return { http: 200, corpo: { ok: true, simulado: true, texto, para: { nome: cap.nome, final: tel.slice(-4), origem: cap.origem || 'loft' }, imovel: nomeIm, horario: capHorario(agora), sabido: sab } };
   if (!capHorario(agora)) return nao('fora do horário: pergunta a captador só de segunda a sexta das 9h às 18h e sábado das 9h às 12h', { sabido: sab });
   const hoje = capDiaSP(agora);
   if (doCap.filter(it => capDiaSP(it.em) === hoje).length >= CAP_DIA_POR_CAPTADOR) return nao('limite do dia para este captador (' + CAP_DIA_POR_CAPTADOR + ' mensagens)');
@@ -2703,11 +2703,15 @@ async function capPerguntar(p, agora) {   // devolve { http, corpo }
   { const ks = Object.keys(E.itens); if (ks.length > 300) for (const k of ks.sort((a, b) => (E.itens[a].em || 0) - (E.itens[b].em || 0)).slice(0, ks.length - 300)) delete E.itens[k]; }
   try { anotar(jc, 'assistant', `(Djhonata escreveu) ${texto}`); } catch (e) { }
   salvarEstado(); log('pergunta ao captador enviada:', cap.nome, 'ref ' + ref + ',', perguntas.length + ' pergunta(s)');
-  return { http: 200, corpo: { ok: true, id, texto, para: { nome: cap.nome, final: tel.slice(-4) }, imovel: nomeIm } };
+  return { http: 200, corpo: { ok: true, id, texto, para: { nome: cap.nome, final: tel.slice(-4), origem: cap.origem || 'loft' }, imovel: nomeIm } };
 }
 function capFechar(p, agora) {
   p = p || {}; agora = agora || Date.now(); const E = capEstado(), it = E.itens[String(p.id || '')];
   if (!it) return { http: 404, corpo: { ok: false, motivo: 'pergunta não encontrada' } };
+  if (p.anular) {   // 15/12/2026: a mensagem foi para o número errado: não conta como pergunta feita deste imóvel, e resposta que chegar daquele número não é mais guardada
+    it.status = 'anulada'; it.fechadaEm = agora; for (const x of (estado.pedidosEquipe || [])) if (x.cap === it.id && !x.feito) { x.feito = true; x.feitoEm = new Date(agora).toISOString(); }
+    salvarEstado(); log('pergunta ao captador anulada:', it.capNome, 'ref ' + it.ref); return { http: 200, corpo: { ok: true, item: capPublico(it) } };
+  }
   const resp = String(p.resposta || '').replace(/\s+/g, ' ').trim().slice(0, 400);
   it.status = resp ? 'respondida' : 'sem_resposta'; it.resposta = resp; it.fechadaEm = agora;
   if (resp) { const L = (E.sabido[it.ref] = E.sabido[it.ref] || []); L.push({ pergunta: it.perguntas.join(' '), resposta: resp, em: agora, captador: it.capNome }); if (L.length > 20) L.splice(0, L.length - 20); }
@@ -2723,7 +2727,33 @@ function capLista(p, agora) {
   const hoje = capDiaSP(agora);
   return { ok: true, horario: capHorario(agora), hoje: its.filter(it => capDiaSP(it.em) === hoje).length, limiteDia: CAP_DIA_TOTAL, limitePorCaptador: CAP_DIA_POR_CAPTADOR,
     abertas: its.filter(it => it.status === 'enviada' && agora - it.em < CAP_ABERTA_DIAS * 864e5).map(capPublico), recentes: its.slice(-12).map(capPublico),
-    captadores: Object.entries(E.caps).map(([cod, c]) => ({ cod, nome: c.nome, temTelefone: !!c.tel })) };
+    captadores: Object.entries(E.caps).map(([cod, c]) => ({ cod, nome: c.nome, temTelefone: !!c.tel, origem: c.origem || 'loft', final: c.tel ? c.tel.slice(-4) : '' })) };
+}
+// 15/12/2026 (Djhonata: "usa o celular dos corretores que estão no grupo da Euro"): o número que vale para o captador é o do grupo "Euro Imobiliária",
+// não o do cadastro no Loft (o do Juliano, o do Paulo e o do Leonardo eram outros; Lucas e Gerson nem tinham celular no Loft). O par é feito pelo nome.
+const capNorm = (s) => String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+async function capDoGrupo(p) {   // p.apelidos = {"<código>": "<nome dele no grupo>"} para quem aparece lá com outro nome ("" tira o apelido). Devolve { http, corpo }
+  p = p || {}; const E = capEstado();
+  if (!sock || !conectado) return { http: 409, corpo: { ok: false, motivo: 'WhatsApp desconectado' } };
+  if (p.apelidos && typeof p.apelidos === 'object' && !Array.isArray(p.apelidos)) { E.apelidos = E.apelidos || {}; for (const [c, v] of Object.entries(p.apelidos)) { const k = String(c).replace(/\D/g, ''); if (!k) continue; if (v) E.apelidos[k] = String(v).slice(0, 60); else delete E.apelidos[k]; } }
+  const grupos = (await sock.groupFetchAllParticipating()) || {};
+  const g = Object.values(grupos).find(x => /euro\s*imobili/i.test(String(x.subject || '')));
+  if (!g) return { http: 404, corpo: { ok: false, motivo: 'grupo Euro Imobiliária não encontrado' } };
+  const gente = participantesDoGrupo(g).map(x => { const jid = (x.lid && chats[x.lid]) ? x.lid : (x.pn ? acharJid(x.pn) : x.lid), nm = String((chats[jid] || {}).nome || contatos[x.lid] || contatos[x.pn] || ''); return { tel: fuNumero(String(x.pn || '').split('@')[0]), nome: nm, n: ' ' + capNorm(nm) + ' ' }; }).filter(x => x.tel.length >= 12 && x.n.trim());
+  const feitos = [], semPar = [];
+  for (const [cod, cap] of Object.entries(E.caps)) {
+    if (cod === CAP_MEU) continue;
+    const ap = capNorm((E.apelidos || {})[cod]), toks = capNorm(cap.nome).split(' ').filter(w => w.length > 1);
+    let cands = ap ? gente.filter(x => x.n.includes(' ' + ap + ' ')) : toks.length ? gente.filter(x => x.n.includes(' ' + toks[0] + ' ')) : [];
+    if (!ap && cands.length > 1) { const mais = cands.filter(x => toks.slice(1).some(w => w.length > 2 && x.n.includes(' ' + w + ' '))); if (mais.length) cands = mais; }
+    if (cands.length !== 1) { semPar.push({ cod, nome: cap.nome, achados: cands.length, final: cap.tel ? cap.tel.slice(-4) : '' }); continue; }
+    const antes = cap.tel || '', novo = cands[0].tel;
+    E.caps[cod] = Object.assign({}, cap, { tel: novo, origem: 'grupo', noGrupo: cands[0].nome.slice(0, 80), grupoEm: Date.now() });
+    feitos.push({ cod, nome: cap.nome, noGrupo: cands[0].nome.slice(0, 80), final: novo.slice(-4), mudou: antes !== novo, antes: antes && antes !== novo ? antes.slice(-4) : '' });
+  }
+  E.grupoEm = Date.now(); salvarEstado();
+  log('captadores: telefones do grupo da Euro em', feitos.length, 'de', Object.keys(E.caps).filter(c => c !== CAP_MEU).length, '| mudaram', feitos.filter(x => x.mudou).length, '| sem par', semPar.length);
+  return { http: 200, corpo: { ok: true, grupo: String(g.subject || ''), noGrupo: gente.length, captadores: feitos, semPar } };
 }
 // ---------- fim: pergunta ao captador ----------
 
@@ -5780,6 +5810,7 @@ const meusRotulos = new Map();   // trocas de etiqueta feitas pela ponte (para n
 async function etiquetarTudo() {
   if (etiquetando.rodando || !sock || !conectado) return;
   await lerEquipe(); await lerFamilia(); await lerGruposClientes('etiquetas');
+  try { if ((estado.capPerg || {}).grupoEm) await capDoGrupo({}); } catch (e) { log('captadores do grupo', e.message); }   // 15/12/2026
   const ids = await garantirEtiquetas();
   // 26/11/2026: também os contatos que só têm etiqueta (sem conversa guardada no servidor), para "Corretor 1/2" virar "Corretor parceiro"
   const comEtq = Object.keys(etq.chats).filter(j => jidValido(j) && !chats[j] && (etq.chats[j] || []).some(id => /^corretor\s*\d+$/i.test(String((etq.labels[id] || {}).nome || '').trim())));
@@ -6825,9 +6856,14 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
         else if (ac === 'captadores_salvar') {   // 15/12/2026: nome e celular do captador de cada código do Loft, mandados pelo CRM ao atualizar o Loft. texto = {"caps": {"33": {"nome": "...", "tel": "..."}}}
           let p = {}; try { p = JSON.parse(String(b.texto || '').trim() || '{}') || {}; } catch (e) { }
           const E = capEstado(); let n = 0;
-          for (const [cod, v] of Object.entries(p.caps || {})) { const c = String(cod).replace(/\D/g, ''); if (!c) continue; const tel = fuNumero((v || {}).tel); E.caps[c] = { nome: String((v || {}).nome || (E.caps[c] || {}).nome || '').slice(0, 80), tel: tel.length >= 12 ? tel : ((E.caps[c] || {}).tel || ''), em: Date.now() }; n++; }
+          for (const [cod, v] of Object.entries(p.caps || {})) { const c = String(cod).replace(/\D/g, ''); if (!c) continue; const tel = fuNumero((v || {}).tel), ant = E.caps[c] || {}; E.caps[c] = Object.assign({}, ant, { nome: String((v || {}).nome || ant.nome || '').slice(0, 80), tel: ant.origem === 'grupo' && ant.tel ? ant.tel : (tel.length >= 12 ? tel : (ant.tel || '')), em: Date.now() }); n++; }   // 15/12/2026: o número do grupo da Euro vale sobre o do Loft
           if (n) salvarEstado();
-          return json(res, { ok: true, gravados: n, captadores: Object.entries(E.caps).map(([cod, c]) => ({ cod, nome: c.nome, temTelefone: !!c.tel })) });
+          if (n && E.grupoEm) capDoGrupo({}).catch(e => log('captadores do grupo', e.message));   // captador novo ganha o número do grupo
+          return json(res, { ok: true, gravados: n, captadores: Object.entries(E.caps).map(([cod, c]) => ({ cod, nome: c.nome, temTelefone: !!c.tel, origem: c.origem || 'loft', final: c.tel ? c.tel.slice(-4) : '' })) });
+        }
+        else if (ac === 'captadores_grupo') {   // 15/12/2026: o telefone de cada captador passa a ser o do grupo "Euro Imobiliária" (par pelo nome). texto opcional = {"apelidos": {"<código>": "<nome dele no grupo>"}}
+          let p = {}; try { p = JSON.parse(String(b.texto || '').trim() || '{}') || {}; } catch (e) { }
+          const r = await capDoGrupo(p); return json(res, r.corpo, r.http);
         }
         else if (ac === 'captador_perguntar') {   // 15/12/2026: UMA mensagem ao captador do imóvel com o que o cliente perguntou. texto = {"ref", "captador": "<código do Loft>", "perguntas": ["..."], "clientes": [{"t8", "nome"}], "pend": ["<chave>"], "simular": true}
           let p = {}; try { p = JSON.parse(String(b.texto || '').trim() || '{}') || {}; } catch (e) { }
