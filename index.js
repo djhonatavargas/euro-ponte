@@ -1269,7 +1269,12 @@ async function executar(nome, entrada, ctx) {
       if (/^negocia/i.test(String(entrada.novoStatus || ''))) { entrada.novoStatus = 'atendimento'; log('registrar_crm: a assistente pediu negociacao, ficou em atendimento'); }
       if (/^(desistiu|sem_interesse)$/i.test(String(entrada.novoStatus || '')) && EH_VER_COM_CONJUGE(entrada)) { entrada.novoStatus = 'atendimento'; log('registrar_crm: "vou ver com o marido" não é desistência, ficou em atendimento', ctx.telefone || ctx.jid); }
       // 10/12/2026 (Igor, programador): "parcela não cabe / vou juntar mais" é objeção, não desistência (casos Suzana 09/12 e Leila 10/12): sem frase explícita de desistir, fica em atendimento
-      if (/^(desistiu|sem_interesse)$/i.test(String(entrada.novoStatus || '')) && ctx.jid && !ctx.dono && EH_OBJECAO_PRECO(ctx.jid, entrada)) { entrada.novoStatus = 'atendimento'; log('registrar_crm: objeção de parcela/preço não é desistência, ficou em atendimento', ctx.telefone || ctx.jid); }
+      if (/^(desistiu|sem_interesse)$/i.test(String(entrada.novoStatus || '')) && ctx.jid && !ctx.dono && EH_OBJECAO_PRECO(ctx.jid, entrada)) { entrada.novoStatus = 'atendimento'; ctx.crmAviso = 'Registrado como atendimento, não como desistência: o cliente não disse claramente que desistiu (parcela, entrada ou preço que não cabe é objeção). Não chame registrar_crm de novo nesta resposta.'; log('registrar_crm: objeção de parcela/preço não é desistência, ficou em atendimento', ctx.telefone || ctx.jid); }
+      // 15/12/2026 (casos Veronica, 7 vezes, e Dolores, 9 vezes): a IA repetia o mesmo registro a cada volta e o card ganhava a mesma linha várias vezes.
+      // Na mesma resposta vale 1 registro igual e no máximo 2 com o mesmo status; o resto volta com o aviso e não grava nada.
+      if (!ctx.dono) { const stF = String(entrada.novoStatus || '').toLowerCase(), kJ = JSON.stringify(entrada); ctx.crmReg = ctx.crmReg || { n: {}, j: new Set() };
+        if (ctx.crmReg.j.has(kJ) || (ctx.crmReg.n[stF] || 0) >= 2) { log('registrar_crm repetido na mesma resposta: ignorado', ctx.telefone || ctx.jid, stF); return 'Já registrado nesta resposta. Não chame registrar_crm de novo; se ainda não respondeu ao cliente, escreva a mensagem agora.'; }
+        ctx.crmReg.j.add(kJ); ctx.crmReg.n[stF] = (ctx.crmReg.n[stF] || 0) + 1; }
       const st = String(entrada.novoStatus || '').toLowerCase();
       if (st === 'visita_marcada' && entrada.data) guardarVisita(ctx.jid, String(entrada.data), String(entrada.hora || ''), 'assistente');
       if (['remarcar', 'sem_interesse', 'sem_perfil', 'pausado', 'desistiu', 'negociacao'].includes(st)) cancelarVisita(ctx.jid, st);
@@ -1309,7 +1314,7 @@ async function executar(nome, entrada, ctx) {
     if (nome === 'registrar_crm') {
       fs.appendFileSync(path.join(DADOS, 'eventos-crm.jsonl'), JSON.stringify({ rid: 'ep' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: new Date().toISOString(), telefone: ctx.telefone ? formatoBR(ctx.telefone) : '', nome: ctx.nome || '', ...entrada }) + '\n');
       if (entrada.novoStatus && ctx.jid) aplicarEtiquetaStatus(ctx.jid, entrada.novoStatus).catch(() => { });
-      return 'Registrado.';
+      { const av = ctx.crmAviso; ctx.crmAviso = ''; return av || 'Registrado.'; }
     }
     return 'Ferramenta desconhecida.';
   } catch (e) { log('erro ferramenta', nome, e.message); return 'Erro: ' + e.message; }
@@ -1667,7 +1672,10 @@ const EH_VER_COM_CONJUGE = (e) => {   // 03/12/2026: só trava quem disse que va
 const EH_OBJECAO_PRECO = (jid, e) => {   // 10/12/2026 (Igor, programador): só desiste quem disse claramente; parcela/entrada que não cabe ou 'vou juntar' é objeção
   const cli = lerEsp(jid).filter(m => m.autor === 'cliente' && String(m.texto || '').trim()).slice(-3).map(m => String(m.texto)).join(' ');
   const t = cli + ' ' + String((e || {}).resultado || '') + ' ' + String((e || {}).resumo || '');
-  if (/(n[ãa]o quero mais|desist|j[áa] comprei|comprei (?:um|uma|outr)|fechei com|fechamos com|n[ãa]o tenho (?:mais )?interesse|n[ãa]o me (?:chame|mande)|pode tirar|para de me)/i.test(cli)) return false;
+  // 15/12/2026 (Djhonata, cliente Veronica: "o financiamento de outra casa foi aprovado"; a trava segurou 7 registros e o card ficou em Visita marcada): quem comprou
+  // com outro (dito pelo cliente ou no resultado desta vez) ou largou de vez ("deixa quieto", "não vou querer") não é objeção de preço.
+  if (/(n[ãa]o quero mais|desist|j[áa] comprei|comprei (?:um|uma|outr)|fechei com|fechamos com|n[ãa]o tenho (?:mais )?interesse|n[ãa]o me (?:chame|mande)|pode tirar|para de me|deixa (?:quieto|queto|kieto|pra l[áa]|para l[áa])|n[ãa]o vou querer)/i.test(cli)) return false;
+  if (comprouComOutro(cli) || /\b(?:comprou|fechou|financiou)\b[^.;\n]{0,40}\boutr[oa]|\bcomprou com outr|\bfinanciamento d[eao] outr[oa]\b|\bj[áa] (?:comprou|fechou)\b/i.test(String((e || {}).resultado || ''))) return false;
   return /(parcela|entrada|or[çc]amento|caro|n[ãa]o (?:d[áa]|cabe|consigo pagar)|juntar|guardar dinheiro|entrada (?:melhor|maior)|pronta|outro bairro|mais barat)/i.test(t);
 };
 const BAIRROS_VOC = ['Jardim Iririú','Jardim Iririu','Iririú','Iririu','Comasa','Aventureiro','Boa Vista','Espinheiros','Jardim Paraíso','Jardim Paraiso','Vila Nova','Adhemar Garcia','Fátima','Fatima','Parque Guarani','Petrópolis','Petropolis','Saguaçu','Saguacu','Costa e Silva','Floresta','Itaum','Guanabara','Bucarein','Centro','Glória','Gloria','América','America','Pirabeiraba','Rio Bonito','Morro do Meio','Paranaguamirim','Ulysses Guimarães','Jarivatuba','Zona Industrial Tupy'];
@@ -3536,7 +3544,7 @@ async function responder(f) {
       const l = lerEsp(f.jid), fala = []; let viu = false;
       for (let i = l.length - 1; i >= 0 && fala.length < 4; i--) { const m = l[i]; if (m.autor === 'aviso' || m.tipo === 'reacao') continue; if (m.autor === 'cliente') { viu = true; fala.push(String(m.texto || '')); } else if (viu) break; }
       const tx = fala.reverse().join(' / ');
-      if (RE_COMPROU_OUTRO.test(semAcento(tx)) && !/\b(quero|vou|pretendo|queria|penso em|gostaria de) compr/i.test(semAcento(tx))) {
+      if (comprouComOutro(tx)) {
         await executar('registrar_crm', { novoStatus: 'desistiu', resultado: 'Comprou com outro: "' + tx.slice(0, 200) + '"', resumo: 'Cliente disse que já comprou (ou fechou) um imóvel por outro caminho.' }, ctx);
         log('comprou com outro: card movido pelo código', f.telefone || f.jid, tx.slice(0, 80));
       }
@@ -3556,6 +3564,16 @@ async function responder(f) {
   if (saida.length && !f.dono) { try { cardAutomatico(f.jid); } catch (e) { } }
 }
 const RE_COMPROU_OUTRO = /\b(ja )?(comprei|compramos)\b.{0,40}\b(casa|ap|apto|apartamento|imovel|sobrado|geminad\w*|outr[oa]|kit ?net|lugar)\b|\bja (comprei|compramos|fechei|fechamos|achamos|achei|estou fechando|estamos fechando)\b|\b(fechei|fechamos) com\b|\bestamos fechando\b|\bcomprei com outr|\bcompramos com outr|\bja (escolhi|escolhemos)\b|\b(escolhi|escolhemos|peguei|pegamos) outr/;   // 24/11/2026: Rai "Ja escolhi outro imóvel"
+// 15/12/2026 (Djhonata, cliente Veronica): "estava em análise um financiamento de uma casa que já tinha visto e o financiamento foi aprovado" também é comprou com outro.
+// Com "outra casa/outro imóvel" vale sozinho; com "casa que eu já tinha visto" só vale junto de uma despedida (agradeço, obrigada, bom trabalho, cancelar). Pergunta não conta.
+const RE_FINANC_OUTRO = /\bfinanciamento\s+(?:de|da|do|para|pra|n[ao]|em)\s+(?:uma\s+|um\s+)?outr[oa]\b[^?]{0,100}?\b(?:foi|ja foi|saiu|ficou)\s+(?:aprovad[oa]|liberad[oa])\b(?![^.!\n]{0,40}\?)|\b(?:consegui|conseguimos|fechei|fechamos|assinei|assinamos)\s+(?:o\s+|um\s+)?(?:financiamento|contrato)\s+(?:de|da|do|em|n[ao]|com)\s+(?:uma\s+|um\s+)?outr[oa]\b/;
+const RE_FINANC_VISTO = /\b(?:casa|ap|apto|apartamento|imovel|sobrado|geminad\w*)\s+que\s+(?:eu\s+|a gente\s+|nos\s+)?(?:ja\s+)?(?:tinha|tinhamos|havia|haviamos)\s+(?:visto|olhado|visitado|escolhido|gostado)\b[^?]{0,120}?\b(?:foi|ja foi|saiu|ficou)\s+(?:aprovad[oa]|liberad[oa])\b(?![^.!\n]{0,40}\?)/;
+const RE_DESPEDE = /\b(?:agradec\w+|obrigad[oa]|bom trabalho|boa sorte|sucesso|nao vou (?:mais )?precisar|nao precis\w+ mais|nao vou (?:mais )?(?:ir|poder ir)|cancel\w+|desmarc\w+)\b/;
+function comprouComOutro(txt) {   // fala do cliente
+  const s = semAcento(txt);
+  if (/\b(quero|vou|pretendo|queria|penso em|gostaria de) compr/.test(s)) return false;
+  return RE_COMPROU_OUTRO.test(s) || RE_FINANC_OUTRO.test(s) || (RE_FINANC_VISTO.test(s) && RE_DESPEDE.test(s));
+}
 
 // ---------- rascunho das pendências (23/11/2026, Djhonata: "eu preciso que venha a informação, não fique ali o [DADO]") ----------
 // O CRM pede o retorno de uma pendência; a assistente pesquisa com as ferramentas de consulta (ficha, simulação, distância, imóveis perto, FIPE),
