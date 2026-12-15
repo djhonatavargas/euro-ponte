@@ -5038,7 +5038,7 @@ const arqFichaAt = (jid) => path.join(FICHAS_DIR, String(jid).replace(/[^0-9a-zA
 const lerFichaAt = (jid) => lerJson(arqFichaAt(jid), null);
 const fichaAt = { gerando: {}, erros: {}, fila: [], ativos: 0, varrendo: false };
 const SIS_FICHA = `Você monta a FICHA DE ATENDIMENTO de um cliente para o corretor Djhonata (Euro Consultoria Imobiliária, Joinville) ler antes de receber o cliente no escritório. Leia a conversa do WhatsApp e devolva SOMENTE um JSON, sem texto antes nem depois, exatamente neste formato:
-{"imovel":{"pasta":"pasta exata de um dos imóveis enviados ou citados, ou vazio","unidade":"unidade tratada com o cliente e se é de ponta ou de meio, ou vazio","medidas":"medidas ditas ao cliente (frente, fundos, abertura), ou vazio"},"fluxo":{"enviado":true,"quando":"DD/MM às HHhMM","linhas":[{"item":"Sinal na assinatura","valor":"R$ 10.000,00"}],"total":"R$ 380.000,00 ou vazio","dito":"condição ou ressalva dita ao cliente, ou vazio","resposta":"o que o cliente respondeu sobre o fluxo"},"quer":["Rótulo: o que ele quer"],"informou":["FGTS: ...","Carteira assinada: ...","Renda: ...","Sinal: ...","Quem compra junto: ..."],"objecoes":[{"ponto":"a dúvida ou objeção, com as palavras dele quando ajudar","status":"Em aberto | Resolvida | Explicada | Respondida","nota":"como ficou, em uma frase"}],"pendencias":["o que foi prometido ao cliente e ainda não foi entregue"],"comecar":["até 3 passos, em ordem, para abrir o atendimento no escritório"]}
+{"imovel":{"pasta":"pasta exata de um dos imóveis enviados ou citados, ou vazio","unidade":"só quando o imóvel tem mais de uma unidade e uma delas foi tratada com o cliente: qual é e se é de ponta ou de meio; senão vazio","medidas":"só as medidas que foram ditas ao cliente, com os números (frente, fundos, abertura); se nenhuma foi dita, vazio"},"fluxo":{"enviado":true,"quando":"DD/MM às HHhMM","linhas":[{"item":"Sinal na assinatura","valor":"R$ 10.000,00"}],"total":"R$ 380.000,00 ou vazio","dito":"condição ou ressalva dita ao cliente, ou vazio","resposta":"o que o cliente respondeu sobre o fluxo"},"quer":["Rótulo: o que ele quer"],"informou":["FGTS: ...","Carteira assinada: ...","Renda: ...","Sinal: ...","Quem compra junto: ..."],"objecoes":[{"ponto":"a dúvida ou objeção, com as palavras dele quando ajudar","status":"Em aberto | Resolvida | Explicada | Respondida","nota":"como ficou, em uma frase"}],"pendencias":["o que foi prometido ao cliente e ainda não foi entregue"],"comecar":["até 3 passos, em ordem, para abrir o atendimento no escritório"],"atencao":["o que foi dito ao cliente diferente do cadastro, ou diferente entre duas mensagens (valor, entrada, tipo do imóvel, data), em uma frase"]}
 Regras:
 - Use só o que está na conversa e nos dados dos imóveis. Não invente. O que o cliente não disse fica como "não informou".
 - Imóvel de interesse: o que o cliente escolheu, ou o último que ele não recusou. Imóvel que ele recusou não entra; se a recusa mostra uma preferência (ex.: não quer pronto, quer mais terreno), escreva a preferência em "quer".
@@ -5047,6 +5047,8 @@ Regras:
 - "quer": bairro, valor, tipo, exigências (casa de ponta, terreno, vagas, prazo). "informou": o que ele contou de renda, FGTS, carteira, sinal, quem compra junto.
 - "objecoes": toda dúvida ou objeção que apareceu, com o status. "pendencias": promessas em aberto (planta, resposta, retorno).
 - "comecar": comece pelo que está em aberto e pode derrubar a venda.
+- "unidade" e "medidas" ficam vazios quando não há o que dizer: nunca escreva que algo não foi dito, não foi tratado ou não se aplica.
+- "atencao": no máximo 3 itens, só divergência de verdade que o corretor precisa saber antes de atender (ex.: 'No áudio a entrada foi dita como R$ 55.600,00 e no fluxo a entrada soma R$ 65.000,00'; 'O anúncio dizia geminada e o cadastro diz casa sozinha no terreno'). Sem divergência: lista vazia. Não repita a divergência em "unidade", "medidas" nem em "dito".
 - Mensagens [ia] e [voce] foram enviadas em nome do Djhonata. Frases curtas, português simples, sem emoji. Valores no formato R$ 10.000,00.
 - O JSON tem de ser válido: dentro dos textos nunca use aspas duplas nem quebra de linha. Para citar o cliente use aspas simples ('assim').
 - Cada texto com no máximo 180 caracteres, em frase completa.`;
@@ -5055,9 +5057,22 @@ function fichaLinha(m) { const d = new Date((m.ts || 0) - 3 * 3600e3).toISOStrin
 const fichaDado = (i) => `- pasta: ${i.pasta} | ${i.nome} | ${i.endereco} | ${i.tipo} | ${i.area} | ${i.comodos} | ${i.vagas} | ${i.preco} | entrega: ${i.entrega} | unidades: ${i.unidades || 'não informado'}`;
 function fichaImovel(pasta) {   // dados do imóvel como estão no cadastro (ficha.md), mais o fluxo padrão de hoje
   const t = lerTexto(path.join(pasta, 'ficha.md')).replace(/\r/g, ''), g = (re) => ((re.exec(t) || [])[1] || '').trim(), f = dadosDaFicha(pasta);
-  let padrao = []; try { const x = simularFluxo({ imovel: pasta }); if (x && x.texto) padrao = x.texto.split('\n').filter(l => /^(✅|💵)/.test(l)).map(l => l.replace(/^(✅|💵)\s*/, '').trim()); } catch (e) { }
+  let padrao = [], conta = {}; try { const x = simularFluxo({ imovel: pasta }); if (x && x.texto) { padrao = x.texto.split('\n').filter(l => /^(✅|💵)/.test(l)).map(l => l.replace(/^(✅|💵)\s*/, '').trim()); conta = fichaConta(f, x, pasta); } } catch (e) { }
   return { pasta, ref: geoRef(pasta), nome: f.nome, endereco: g(/^-\s*Endere[çc]o:\s*([^\n]+)/mi), tipo: g(/^-\s*Tipo de constru[çc][ãa]o:\s*([^\n]+)/mi) || g(/^-\s*Tipo:\s*([^\n]+)/mi), area: g(/^-\s*[ÁA]rea:\s*([^\n]+)/mi), comodos: g(/^-\s*C[ôo]modos:\s*([^\n]+)/mi), vagas: g(/^-\s*Vagas:\s*([^\n]+)/mi),
-    preco: f.preco ? brl(f.preco) : '', entrega: g(/^-\s*Entrega:\s*([^\n]+)/mi), unidades: g(/^-\s*Unidades dispon[íi]veis:\s*([^\n]+)/mi).slice(0, 300), projeto: projetosDaPasta(pasta).length ? 'Projeto na pasta do imóvel' : 'Sem projeto na pasta do imóvel', temFoto: !!midiaDaOferta(pasta).foto1, padrao };
+    preco: f.preco ? brl(f.preco) : '', entrega: g(/^-\s*Entrega:\s*([^\n]+)/mi), unidades: g(/^-\s*Unidades dispon[íi]veis:\s*([^\n]+)/mi).slice(0, 300), projeto: projetosDaPasta(pasta).length ? 'Projeto na pasta do imóvel' : 'Sem projeto na pasta do imóvel', temFoto: !!midiaDaOferta(pasta).foto1, padrao, ...conta };
+}
+// 15/12/2026 (Djhonata: "precisa saber o valor que foi usado como avaliação do imóvel"): a ficha leva a avaliação da conta, de onde ela veio,
+// o máximo que a Caixa financia (80% dela) e a entrada mínima (preço menos esse máximo). A parcela da Caixa o CRM estima pela mesma tabela (parcPorMil).
+function fichaConta(f, x, pasta) {
+  const av = Number(x.av) || 0; if (!av || !f.preco) return {};
+  const fonte = av <= f.preco ? 'vale o preço do imóvel (não há avaliação acima dele)' : avalDaRef(pasta) ? 'tabela de avaliações do CRM' : f.aval ? 'anotada no cadastro do imóvel' : 'estimada pelo m² da região';
+  return { aval: brl(av), avalFonte: fonte, finMax: brl(Math.round(0.8 * av * 100) / 100), entradaMin: brl(x.entradaBase), parcPorMil: PARCELA_POR_MIL, pronto: !prazoDaObra(f).obra };
+}
+// Ao abrir a ficha, os dados do cadastro (valor, avaliação da conta, conta padrão) são os de agora, não os do dia em que ela foi montada.
+function fichaHoje(fx) {
+  try { if (!fx || !fx.imovel || !fx.imovel.pasta || !lerTexto(path.join(fx.imovel.pasta, 'ficha.md'))) return fx;
+    return Object.assign({}, fx, { imovel: Object.assign({}, fx.imovel, fichaImovel(fx.imovel.pasta), { unidade: fx.imovel.unidade || '', medidas: fx.imovel.medidas || '' }) });
+  } catch (e) { return fx; }
 }
 // Conversa feita pelo próprio Djhonata não leva a marca da oferta: aí o imóvel é achado pelo texto (referência ou nome do cadastro).
 let fichaIdx = { em: 0, itens: [] };
@@ -5112,7 +5127,7 @@ async function fichaGerar(jid, motivo) {
       fluxo: { enviado: !!fl.enviado && linhas.length > 0, quando: tx(fl.quando, 40), linhas, total: tx(fl.total, 40), dito: tx(fl.dito, 340), resposta: tx(fl.resposta, 340) },
       quer: lista(j.quer, 7), informou: lista(j.informou, 7),
       objecoes: (Array.isArray(j.objecoes) ? j.objecoes : []).map(o => ({ ponto: tx((o || {}).ponto, 220), status: tx((o || {}).status, 20), nota: tx((o || {}).nota, 340) })).filter(o => o.ponto).slice(0, 7),
-      pendencias: lista(j.pendencias, 5), comecar: lista(j.comecar, 3), geradaEm: Date.now(), ateTs: todas[todas.length - 1].ts || 0, deTs: l[0].ts || 0, msgs: l.length, motivo };
+      pendencias: lista(j.pendencias, 5), comecar: lista(j.comecar, 3), atencao: lista(j.atencao, 3), geradaEm: Date.now(), ateTs: todas[todas.length - 1].ts || 0, deTs: l[0].ts || 0, msgs: l.length, motivo };
     gravarJson(arqFichaAt(jid), ficha); delete fichaAt.erros[jid];
     log('ficha de atendimento:', motivo, jid, im ? im.nome : 'sem imóvel');
     return ficha;
@@ -6681,7 +6696,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           const j = fichaAlvo(b.jid); if (!j) return json(res, { erro: 'conversa não encontrada' }, 404);
           const fx = lerFichaAt(j), l = lerEsp(j), ult = l.length ? l[l.length - 1].ts || 0 : 0, velha = !!fx && ult > (fx.ateTs || 0);
           if ((b.on === true || !fx || velha) && l.length) fichaPedir(j, b.on === true ? 'pedido no CRM' : fx ? 'conversa nova' : 'primeira vez');
-          return json(res, { ok: true, jid: j, ficha: fx, gerando: fichaNaFila(j), desatualizada: velha, erro: fichaAt.erros[j] ? fichaAt.erros[j].msg : '' });
+          return json(res, { ok: true, jid: j, ficha: fichaHoje(fx), gerando: fichaNaFila(j), desatualizada: velha, erro: fichaAt.erros[j] ? fichaAt.erros[j].msg : '' });
         }
         else if (ac === 'ficha_foto') {   // foto 1 do imóvel (texto = pasta ou ref), em base64, para a ficha de atendimento
           const pasta = acharPasta(String(b.texto || '')); if (!pasta) return json(res, { erro: 'imóvel não encontrado' }, 404);
