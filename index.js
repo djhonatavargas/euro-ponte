@@ -569,6 +569,7 @@ function ofertaTabelaTexto() {
   return texto;
 }
 const POS_MAX_CHAVES = 20000;   // 08/12/2026 (Djhonata): "pós-chaves... até umas 20 mil" e depende da proposta e da reunião com a construtora
+const PARC_MIN_OBRA = 800;   // 15/12/2026 (Igor, programador): parcela mínima da entrada na planta (decisão do Djhonata, caso Michael)
 function simularFluxo(e) {
   const pasta = acharPasta(String(e.imovel || ''));
   if (!pasta) return { erro: 'Imóvel não encontrado no catálogo: confira a ref no CATALOGO.md e tente de novo.' };
@@ -581,11 +582,13 @@ function simularFluxo(e) {
   const fgtsHoje = informado(e.fgts) ? Math.max(0, Number(e.fgts)) : 0;
   const carteira = e.carteira === true || /^(true|sim|s)$/i.test(String(e.carteira || ''));
   const av = avaliacaoUsada(f);
-  const financ = Math.max(0, Math.min(cent(0.8 * av), f.preco - sinal - fgtsHoje));   // 26/11/2026 (Djhonata, caso Tiago): o que o cliente tem de entrada (sinal + FGTS de hoje) entra todo e o financiamento diminui; nunca deixar ele dar menos do que tem   // 80% da avaliação (que já vem redonda no milhar)
-  const entrada = cent(f.preco - financ);                                   // o que o cliente paga fora do financiamento
+  let financ = Math.max(0, Math.min(cent(0.8 * av), f.preco - sinal - fgtsHoje));   // 26/11/2026 (Djhonata, caso Tiago): o que o cliente tem de entrada (sinal + FGTS de hoje) entra todo e o financiamento diminui; nunca deixar ele dar menos do que tem   // 80% da avaliação (que já vem redonda no milhar)
+  let entrada = cent(f.preco - financ);                                   // o que o cliente paga fora do financiamento
+  const entradaBase = entrada;   // 15/12/2026 (Igor, programador): entrada antes da parcela mínima da obra (lista de imóveis e Marketplace continuam com preço menos 80% da avaliação)
   const { hoje, meses, obra, n } = prazoDaObra(f);
   // 03/12/2026 (Djhonata, caso Kethlin: 23x de R$ 52,18): quando o cliente disse o sinal e o resto da entrada daria menos de R$ 300 por mês, o resto entra no sinal.
-  if (obra && informado(e.sinal) && !fgtsHoje && !carteira) { const r0 = cent(entrada - sinal); if (r0 > 0 && r0 / Math.max(1, n) < 300 && r0 <= 0.15 * entrada) sinal = cent(sinal + r0); }
+  // 15/12/2026 (Igor, programador): regra de 03/12 desligada pela decisão do Djhonata de 15/12 (caso Michael): na planta fica a parcela mínima de R$ 800, não joga o resto no sinal
+  if (false && obra && informado(e.sinal) && !fgtsHoje && !carteira) { const r0 = cent(entrada - sinal); if (r0 > 0 && r0 / Math.max(1, n) < 300 && r0 <= 0.15 * entrada) sinal = cent(sinal + r0); }
   // parcelas da entrada: até 3 meses depois da entrega, igual ao CRM (decisão do Djhonata, 13/11/2026)
   const mesRot = (k) => { const d = new Date(hoje.getFullYear(), hoje.getMonth() + k, 1); return `${MESES_CURTOS[d.getMonth()]}/${d.getFullYear()}`; };
   const L = [`📋 *Simulação inicial – ${f.nome}*`, `💰 Valor: ${brl(f.preco)}`, ''];
@@ -624,9 +627,12 @@ function simularFluxo(e) {
     if (resto >= 1) { L.push(`✅ Complemento da entrada: ${brl(resto)} (a gente combina como fica: ${posTxt ? 'reforços depois das chaves, FGTS, ou um carro ou moto no negócio' : (/n[ãa]o\s+(?:faz|aceita|trabalha com|tem)\s+p[óo]s[- ]?chaves|sem\s+p[óo]s[- ]?chaves/i.test(JSON.stringify(f || {})) ? 'com FGTS ou um carro ou moto no negócio' : 'com FGTS, um carro ou moto no negócio, ou parcelado depois das chaves, se a construtora aceitar')})`); falta = resto; }
   } else if (resto > 0) {
     parcelaUsada = Math.min(parcela, acima(resto / n));   // não pede por mês mais do que precisa
-    const parcelado = Math.min(resto, cent(parcelaUsada * n));
+    // 15/12/2026 (Igor, programador): decisão do Djhonata (caso Michael, 23x de R$ 269,57): na planta a parcela é pelo menos R$ 800 por mês (ou a do cliente, se ele disse menos); o que passar do que faltava aumenta a entrada e diminui o financiamento
+    const parcOrig = parcelaUsada; parcelaUsada = Math.max(parcelaUsada, Math.min(parcela, PARC_MIN_OBRA));
+    let parcelado = Math.min(resto, cent(parcelaUsada * n));
+    if (parcelaUsada > parcOrig && cent(parcelaUsada * n) > resto + 0.005) { const dif = cent(parcelaUsada * n - resto); financ = Math.max(0, cent(financ - dif)); entrada = cent(entrada + dif); parcelado = cent(parcelaUsada * n); resto = 0; }
+    else resto = cent(resto - parcelado);
     L.push(`✅ Entrada parcelada: ${n}x de ${brl(parcelaUsada)} por mês (até ${mesRot(n)}) = ${brl(parcelado)}`);
-    resto = cent(resto - parcelado);
     const parcSem = acima((entrada - sinal - fgtsUsado) / n), temResto = resto >= 1;
     // balões de fim de ano: um por dezembro, inteiro (o padrão é R$ 5 mil); o que não fecha um balão fica para a entrega das chaves
     if (balaoV >= 1) {
@@ -657,7 +663,7 @@ function simularFluxo(e) {
   return {
     texto: L.join('\n'),
     resumo: `${f.nome}, ${brl(f.preco)}, sinal ${brl(sinal)}${parcelaUsada ? ', parcela ' + brl(parcelaUsada) : ''}${fgtsUsado ? ', FGTS ' + brl(fgtsUsado) : ''}${nBal ? `, ${nBal} reforço(s) de fim de ano de ${brl(balaoV)}` : ''}${naEntrega >= 1 ? ', na entrega das chaves ' + brl(naEntrega) : ''}${posTxt}${falta ? ', falta combinar ' + brl(falta) : ''}, financiamento ${brl(financ)} (avaliação ${brl(av)}${f.aval ? ' da ficha' : ''})`,
-    financ, entrada, av, preco: f.preco, renda: renda || 0, pasta, nome: f.nome, parcelas: n, falta, parcFin, baloes: nBal, naEntrega, entregaMin, reforcosTot: (nBal || 0) * (balaoV || 0),   // 10/12/2026 (Igor, programador): total dos reforços, para o exemplo de sinal
+    financ, entrada, entradaBase, parcMinObra: !!(obra && parcelaUsada > 0 && parcelaUsada < PARC_MIN_OBRA), av, preco: f.preco, renda: renda || 0, pasta, nome: f.nome, parcelas: n, falta, parcFin, baloes: nBal, naEntrega, entregaMin, reforcosTot: (nBal || 0) * (balaoV || 0),   // 10/12/2026 (Igor, programador): total dos reforços, para o exemplo de sinal
     sinalPadrao: !informado(e.sinal), acimaDoPreco: av > f.preco, temReforco: q > 0, temFgts: fgtsUsado > 0, reforcoDoCliente: informado(e.reforco), semBalao: informado(e.balao) && balaoV < 1, temPos: !!posTxt
   };
 }
@@ -768,7 +774,7 @@ function buscarImoveisTxt(e) {
   const bateTipo = (x) => !tp ? !x.ehTerreno : /terreno|lote/.test(tp) ? x.ehTerreno : /apart|apto/.test(tp) ? x.apto : /sozinha|isolada|sem gemin|nao gemin|terreno proprio|individual/.test(tp) ? x.sozinha : /terre|planta baixa|sem escada/.test(tp) ? (x.terreo && !x.apto) || (x.sozinha && !x.sobrado) : /sobrado/.test(tp) ? x.sobrado : /gemin/.test(tp) ? x.gem : /casa/.test(tp) ? !x.apto && !x.ehTerreno : true;
   const bateResto = (x) => (!pmax || x.d.preco <= pmax * 1.02) && (!qmin || !x.q || x.q >= qmin) && (!soPronto || x.d.pronto);
   const noLugar = (x) => (!ba || (x.bn && (x.bn.includes(ba) || ba.includes(x.bn)))) && (!zn || x.zona === zn);
-  const linha = (x) => { let ent = 0; try { const r = simularFluxo({ imovel: x.p }); if (r && !r.erro) ent = Number(r.entrada) || 0; } catch (err) { }
+  const linha = (x) => { let ent = 0; try { const r = simularFluxo({ imovel: x.p }); if (r && !r.erro) ent = Number(r.entradaBase || r.entrada) || 0; } catch (err) { }   /* 15/12/2026 (Igor, programador): entrada da lista sem a parcela mínima da obra */
     const rf = geoRef(x.p);
     return `- ${x.d.nome}${rf ? ' (ref ' + rf + ')' : ''} · ${x.bairro || 'bairro na ficha'}${x.zona ? ' (zona ' + x.zona + ')' : x.fora ? ' (fora de Joinville)' : ''} · ${x.d.tipo || 'tipo na ficha'}${x.q ? ' · ' + x.q + (x.q > 1 ? ' quartos' : ' quarto') : ''} · ${brl(x.d.preco)} · ${x.d.pronto ? 'pronto para morar' : x.d.entrega ? 'entrega ' + String(x.d.entrega.mes).padStart(2, '0') + '/' + x.d.entrega.ano : 'entrega na ficha'}${ent ? ' · entrada ' + brl(ent) : ''}`; };
   const ord = (a, b) => a.d.preco - b.d.preco;
@@ -1006,7 +1012,8 @@ async function executar(nome, entrada, ctx) {
         op.sort((x, y) => (x.outroTipo ? 1 : 0) - (y.outroTipo ? 1 : 0) || x.resto - y.resto || x.p - y.p);   // 28/11/2026 (Djhonata: primeiro passo): mesmo tipo primeiro, mas outro tipo também entra
         if (op.length) return `NÃO MANDE ESTE BLOCO AINDA (regra ENTRADA PEQUENA: COMECE PELO IMÓVEL MAIS BARATO, Djhonata 27/11/2026): o cliente tem ${brl(temC)} e a entrada deste é ${brl(r.entrada)}. No mesmo bairro ou em bairro vizinho há imóveis em que sobra menos para pagar nas chaves com o que ele tem: ${op.slice(0, 4).map(o => o.q + ' (' + (o.tipo || '') + ', ' + brl(o.p) + ', nas chaves sobra uns ' + brl(o.resto) + ')').join('; ')}. Neste aqui sobraria ${brl((r.naEntrega || 0) + (r.falta || 0))}. Use só uma destas (ref entre parênteses). Mande a oferta do primeiro da lista (ler_ficha e enviar_arquivo, com uma linha: "Com o que tu tem, esse aqui encaixa melhor", dizendo o bairro se for vizinho) e faça a conta com simular_fluxo nele, com o mesmo sinal e FGTS. Se for de outro tipo do que ele quer (ex.: apartamento para quem quer casa), apresente como o PRIMEIRO PASSO (regra PRIMEIRO PASSO QUANDO O SONHO NÃO CABE AGORA) e use a dor do aluguel. Se o cliente fizer questão deste, chame de novo para este.`; } } } catch (e) { }
       // 27/11/2026 (Djhonata): antes da primeira conta, perguntar quanto paga de aluguel (para comparar com a parcela), uma vez por conversa
-      try { if (!ctx.dono && (Number(entrada.sinal) || 0) > 0 && !ctx.perguntouAluguel && !lerEsp(ctx.jid).some(m => m.autor === 'cliente' && /alugu|moro com (meus|minha|os|a )|casa (própria|da minha|dos meus)/i.test(String(m.texto || '')))) { ctx.perguntouAluguel = 1; return 'AINDA NÃO MANDE O BLOCO (regra PERGUNTE O ALUGUEL ANTES DA CONTA, Djhonata 27/11/2026): se ele perguntou a parcela, responda numa linha que a entrada parcelada fica num valor por mês perto ou abaixo do aluguel, sem dizer número (o valor certo vai no bloco da simulação logo depois; nunca diga R$ 1.500 se ainda não viu o bloco), e na mesma mensagem pergunte: "E hoje tu paga aluguel ou mora com a família?". (se ele já disse que mora com os pais ou em casa própria, não pergunte: use a dor de sair de casa e siga). Nunca fuja da pergunta dele. Quando ele responder, chame simular_fluxo de novo com os mesmos valores; se o aluguel dele for menor que R$ 1.500, mande também parcela = o aluguel dele, para a parcela ficar igual ao que ele já paga. Na linha antes do bloco diga isso: "Dá pra deixar em R$ 1.300 por mês, igual ao aluguel de vocês hoje, e quando a casa ficar pronta o aluguel acaba."'; } } catch (e) { }
+      // 15/12/2026 (Igor, programador): a regra de 27/11 (perguntar o aluguel antes da conta) foi trocada pelas de 09/12 (PERGUNTA PESSOAL × PERGUNTA DE NEGÓCIO e A DOR DO ALUGUEL: nunca perguntar aluguel). Agora pede só o FGTS, uma vez por conversa, e depois manda o bloco
+      try { if (!ctx.dono && (Number(entrada.sinal) || 0) > 0 && !ctx.perguntouAluguel && (entrada.fgts === undefined || entrada.fgts === null || entrada.fgts === '') && !lerEsp(ctx.jid).some(m => m.autor === 'cliente' && /fgts|fundo de garantia/i.test(String(m.texto || '')))) { ctx.perguntouAluguel = 1; return 'AINDA NÃO MANDE O BLOCO: antes da conta, pergunte numa pergunta só se ele tem FGTS e quanto, mais ou menos (ex.: "E tu tem FGTS? Quanto mais ou menos?"). NÃO pergunte de aluguel nem com quem mora. Se ele perguntou a parcela, responda numa linha que a entrada fica parcelada por mês até a entrega, sem dizer número (o valor certo vai no bloco). Quando ele responder, chame simular_fluxo de novo com os mesmos valores e fgts = o que ele disser (0 se não tiver).'; } } catch (e) { }
       // 28/11/2026 (Djhonata, teste da Tainara): entrada pequena = depois da dor do aluguel e do imóvel, convida para ver a conta no escritório com o cônjuge (uma vez por conversa; se ele insistir nos números, a próxima chamada manda o bloco)
       try { const temE = (Number(entrada.sinal) || 0) + (Number(entrada.fgts) || 0) + (Number(entrada.carro) || 0); if (!ctx.dono && temE > 0 && r.entrada && temE < 0.6 * r.entrada) {   // 13/12/2026 (Igor, programador): teste perfil 1 (Bruna/Alira): a 2ª chamada no mesmo turno, com parcela/renda/pós-chaves que a cliente não pediu, soltava o bloco. Agora a trava vale uma vez por conversa e só solta quando o cliente pede os números depois do convite
         const msC = (estado.sim || {})[ctx.jid], jaConv = !!ctx.conviteAntesConta || !!(msC && msC.conviteEm && Date.now() - msC.conviteEm < 20 * 864e5), ultC = ultimaFalaCliente(ctx);
@@ -1033,7 +1040,7 @@ async function executar(nome, entrada, ctx) {
       // 23/11/2026 (Djhonata, caso Clemair): quando o cliente pergunta "qual o valor da entrada", a resposta é o percentual (20%, ou menos quando a avaliação passa do preço)
       const pctEnt = r.av > 0 ? Math.round(1000 * r.entrada / r.av) / 10 : 0;
       const notaEntrada = pctEnt ? ` ENTRADA DESTE IMÓVEL: ${brl(r.entrada)} no total, que dá ${String(pctEnt).replace('.', ',')}% (somando sinal, parcelas, reforços e o valor das chaves). Se o cliente perguntar "qual o valor da entrada", responda com esse percentual arredondado (regra QUAL É A ENTRADA); o valor em reais só se ele pedir.` : '';
-      const fecho = ` Não fale da avaliação do banco por conta própria. O convite para o escritório vem na CONFERÊNCIA DEPOIS DO FLUXO (se ficou tudo certo para ele) ou quando ele mostrar interesse em fechar ou ver de perto.${comoAjustar}${avisoRenda}${porque}${notaEntrada}`;
+      const fecho = ` Não fale da avaliação do banco por conta própria. O convite para o escritório vem na CONFERÊNCIA DEPOIS DO FLUXO (se ficou tudo certo para ele) ou quando ele mostrar interesse em fechar ou ver de perto.${comoAjustar}${avisoRenda}${porque}${notaEntrada}${r.parcMinObra ? ' ATENÇÃO (Djhonata, 15/12/2026): na planta a construtora pede pelo menos uns R$ 800 por mês; não prometa menos, convide para o escritório.' : ''}`;
       ms.em = Date.now(); for (const k of Object.keys(estado.sim)) if (Date.now() - (estado.sim[k].em || 0) > 30 * 864e5) delete estado.sim[k];
       salvarEstado();
       if (repetida) {
@@ -2812,7 +2819,9 @@ async function ensaioFerramenta(nome, entrada, ctx) {
     return `Retorno marcado: você chama este cliente em ${new Date(T).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}. Diga a ele, em uma linha, que você chama nessa hora. Não mande mais nada agora.`;
   }
   if (nome === 'agenda_visita') { const tf = travaConviteSemFgts(ctx, entrada); if (tf) return tf; }   // 12/12/2026 (Igor, programador): perfil 12, horário sem perguntar FGTS/com quem compra
-  if (nome === 'agenda_visita') return /consult|livre|ver/i.test(String((entrada || {}).acao || '')) ? (/^(1[89])/.test(String((entrada || {}).aPartirDe || '')) ? 'Horários livres nesse dia: 18h e 19h.' : 'Horários livres nesse dia: 9h, 10h, 13h, 14h, 15h, 16h, 17h, 18h e 19h.') : 'Horário livre e marcado na agenda. Confirme ao cliente.';
+  // 15/12/2026 (Igor, programador): teste 15/12 (Simone): o ensaio devolvia até 19h no sábado; agora usa os horários do escritório (AG_SABADO no sábado, nada no domingo)
+  if (nome === 'agenda_visita' && /consult|livre|ver/i.test(String((entrada || {}).acao || ''))) { const md = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String((entrada || {}).data || '')), w = md ? new Date(+md[1], +md[2] - 1, +md[3]).getDay() : 1, apdE = Number(String((entrada || {}).aPartirDe || '').replace(/[^\d]/g, '')) || 0; let hs = w === 0 ? [] : w === 6 ? AG_SABADO.slice() : w === 3 ? AG_SEMANA.filter(h => h < 19 && h > 8) : AG_SEMANA.filter(h => h > 8); if (apdE >= 9 && apdE <= 19) hs = hs.filter(h => h >= apdE); return hs.length ? 'Horários livres nesse dia: ' + hs.map(h => h + 'h').join(', ') + '.' : 'Sem horário livre nesse dia (domingo o escritório não abre). Ofereça outro dia.'; }
+  if (nome === 'agenda_visita') return 'Horário livre e marcado na agenda. Confirme ao cliente.';
   if (nome === 'avisar_djhonata') return 'Feito. O cliente não vê este aviso: com ele continue em primeira pessoa, como o próprio Djhonata (nada de "vou ver com o Djhonata" ou "passei para o Djhonata").';
   if (nome === 'mandar_ao_cliente') return 'Enviado.';
   return 'Feito.';
@@ -2850,13 +2859,13 @@ async function rodarEnsaioCorpo(p, jid, ctx, ensaioOrig) {
   // 12/12/2026 (Igor, programador): origem 'followup' (ou qualquer historico): mensagens anteriores (ex.: o follow-up do Rafa) antes da 1ª fala do cliente
   if (Array.isArray(p.historico) && p.historico.length) {
     for (const h of p.historico.slice(0, 30)) {
-      const ia = /^(ia|corretor|assistente|djhonata|rafa)$/i.test(String((h && h.autor) || '')), t = String((h && h.texto) || h || '').slice(0, 3000); if (!t) continue;
+      const ia = /^(ia|corretor|assistente|assistant|djhonata|rafa|bia|euro|n[óo]s|eu|vendedor|follow-?up|fu)$/i.test(String((h && (h.autor || h.de || h.quem || h.role || h.from)) || '').trim()), t = String((h && h.texto) || h || '').slice(0, 3000); if (!t) continue;
       const role = ia ? 'assistant' : 'user', ult = messages[messages.length - 1];
       if (!messages.length && role === 'assistant') messages.push({ role: 'user', content: [{ type: 'text', text: '[início da conversa anterior]' }] });
       if (ult && ult.role === role) ult.content.push({ type: 'text', text: t }); else messages.push({ role, content: [{ type: 'text', text: t }] });
       ensaio.saida.push({ autor: ia ? 'ia' : 'cliente', texto: '(histórico) ' + t });
     }
-  }
+  }   // 15/12/2026 (Igor, programador): teste 15/12 (perfil 2): autor do histórico também em de/quem/role e com bia/follow-up/eu; antes caía como cliente
   let etapaFu = 0;
   const ENSAIO_FU = [
     { rot: 'Passaram 3 horas sem resposta', instr: '[ROTINA AUTOMÁTICA — não é mensagem do cliente] Retomada: o cliente não responde desde a sua última mensagem (há umas 3 horas). Releia a conversa. Se fizer sentido, mande UMA mensagem curta e natural retomando de onde parou (uma pergunta simples que convide a responder), sem repetir o que já mandou e sem pressionar.' },
@@ -2864,6 +2873,7 @@ async function rodarEnsaioCorpo(p, jid, ctx, ensaioOrig) {
     { rot: 'Passaram 3 dias sem resposta', instr: '[ROTINA AUTOMÁTICA — não é mensagem do cliente] Follow-up automático 2 de 2 (depois da retomada do primeiro dia): o cliente parou de responder há 3 dias. Releia a conversa inteira. ' + RET_ANALISE + ' Mande UMA mensagem curta (até 2 frases), natural, na voz do Djhonata: convide para vir ao escritório (ou ver o imóvel): se ele já disse dias ou horários que pode, ofereça dois horários livres de agenda_visita dentro disso; se não disse, pergunte o dia (\"Que dia fica melhor pra ti, sábado de manhã ou algum dia depois do trabalho?\"), regra PERGUNTE O DIA ANTES DOS HORÁRIOS (Djhonata, 04/12/2026); é a última tentativa automática, sem dizer isso a ele. Nunca repita frase, pergunta, dia ou horário que já mandou (os horários antigos já passaram), nunca "e aí, pensou?", nunca cobre resposta. Responda só NO_REPLY se: ele disse que não quer, desistiu, comprou com outro, está sem perfil, combinou de retornar numa data que ainda não chegou.' }
   ];
   const filaE = (Array.isArray(p.msgs) ? p.msgs : []).slice(0, 30).concat(p.persona ? Array(Math.min(20, Number(p.turnos) || 10)).fill(null) : []);   // 26/11/2026: cliente simulado (persona) responde a cada fala da assistente
+  let turnoE = 0, extrasE = 0;
   for (let m of filaE) {
     if (m === null) {
       m = await clienteSimulado(String(p.persona));
@@ -2896,6 +2906,8 @@ async function rodarEnsaioCorpo(p, jid, ctx, ensaioOrig) {
     }
     const txt = String(m); ensaio.saida.push({ autor: 'cliente', texto: txt });
     await falarEnsaio(txt);
+    // 15/12/2026 (Igor, programador): testes 15/12 (perfis 3 e 4): os turnos acabavam logo depois de a Bia oferecer horário, antes de o cliente escolher. Se a última fala dela ficou com horário oferecido ou pergunta sem resposta, o cliente simulado ganha mais turnos (até 6 extras)
+    try { if (p.persona && ++turnoE >= filaE.length && extrasE < 6) { const ultIa = String(((ensaio.saida.filter(s => s.autor === 'ia').pop()) || {}).texto || ''); if (/\b\d{1,2}\s*h\b|\d{1,2}:\d{2}|\?\s*$/.test(ultIa.trim())) { extrasE++; filaE.push(null); } } } catch (e) { }
   }
   async function falarEnsaio(txt) {
     const ult = messages[messages.length - 1];
@@ -3576,19 +3588,25 @@ async function fipeConsultar({ tipo, marca, modelo, ano }) {
   const modelos = await fipeJson(`/${t}/brands/${mk.code}/models`, 24 * 7), cand = fipeModelos(modelos, String(modelo).replace(/\b(19[5-9]\d|20\d\d)\b/g, ' '));
   if (!cand.length) return `Não achei "${modelo}" entre os modelos ${mk.name} da tabela FIPE. Confira o nome do modelo com o cliente e consulte de novo.`;
   if (!A) return `Achei ${cand.length} versão(ões) de ${mk.name} ${modelo} na FIPE (${cand.slice(0, 6).map(m => m.name).join('; ')}${cand.length > 6 ? '; ...' : ''}). Falta o ANO MODELO: pergunte ao cliente o ano e consulte de novo com ano.`;
+  // 15/12/2026 (Igor, programador): ensaio 15/12 (HB20 1.0 Comfort 2020): só as 10 primeiras versões (em ordem alfabética) eram olhadas e nenhuma tinha 2020. Agora olha até 40 versões (de 8 em 8) e, se nenhuma da versão dita tem o ano, procura em todas as versões da família (ex.: HB20) daquele ano
   const achados = []; let anosVistos = new Set(), falhas = 0;
-  for (const m of cand.slice(0, 10)) {
-    let anos; try { anos = await fipeJson(`/${t}/brands/${mk.code}/models/${m.code}/years`, 24 * 7); } catch (e) { falhas++; continue; }
-    (anos || []).forEach(y => { const a4 = String(y.code).slice(0, 4); if (/^(19|20)\d\d$/.test(a4)) anosVistos.add(a4); });
-    for (const y of (anos || []).filter(y => String(y.code).startsWith(A + '-')).slice(0, 2)) {
+  const buscarAno = async (lista) => {
+    const comAno = [];
+    for (let i = 0; i < Math.min(lista.length, 40) && comAno.length < 8; i += 8) {
+      const lote = await Promise.all(lista.slice(i, Math.min(i + 8, 40)).map(async m => { try { return { m, anos: await fipeJson(`/${t}/brands/${mk.code}/models/${m.code}/years`, 24 * 7) }; } catch (e) { falhas++; return { m, anos: [] }; } }));
+      for (const { m, anos } of lote) { (anos || []).forEach(y => { const a4 = String(y.code).slice(0, 4); if (/^(19|20)\d\d$/.test(a4)) anosVistos.add(a4); }); for (const y of (anos || []).filter(y => String(y.code).startsWith(A + '-')).slice(0, 2)) comAno.push({ m, y }); }
+    }
+    for (const { m, y } of comAno.slice(0, 8)) {
       try {
         const p = await fipeJson(`/${t}/brands/${mk.code}/models/${m.code}/years/${y.code}`, 24);
         const v = Number(String(p.price || '').replace(/[^0-9,]/g, '').replace(',', '.'));
         if (v > 0) achados.push({ nome: `${p.model || m.name} ${p.modelYear || A}${p.fuel ? ' (' + p.fuel + ')' : ''}`, v, ref: p.referenceMonth || '', cod: p.codeFipe || '' });
       } catch (e) { falhas++; }
     }
-    if (achados.length >= 8) break;
-  }
+  };
+  await buscarAno(cand);
+  let soFamilia = false;
+  if (!achados.length) { const fam = fipeModelos(modelos, fipeNorm(String(modelo).replace(/\b(19[5-9]\d|20\d\d)\b/g, ' ')).split(' ')[0] || ''); const jaVi = new Set(cand.map(m => m.code)); const outras = fam.filter(m => !jaVi.has(m.code)); if (outras.length) { await buscarAno(outras); soFamilia = achados.length > 0; } }
   if (!achados.length) {
     if (falhas && !anosVistos.size) throw new Error('sem resposta da FIPE');
     const anos = [...anosVistos].sort();
@@ -3598,9 +3616,10 @@ async function fipeConsultar({ tipo, marca, modelo, ano }) {
   achados.sort((a, b) => a.v - b.v);
   const linhas = achados.map(a => `- ${a.nome}: FIPE ${R(a.v)} → 80% = ${R(a.v * FIPE_PCT)}`).join('\n');
   const min = achados[0], max = achados[achados.length - 1];
+  const avisoVersao = soFamilia ? `Não achei a versão exata "${modelo}" em ${A}; abaixo estão as versões dessa família nesse ano: confirme com o cliente qual é a dele. ` : '';
   const faixa = achados.length > 1 ? `Há ${achados.length} versões nesse ano: a FIPE vai de ${R(min.v)} a ${R(max.v)}, então na entrada conta de ${R(min.v * FIPE_PCT)} a ${R(max.v * FIPE_PCT)}. Se o cliente não disse a versão, fale essa faixa e pergunte a versão (motor, manual ou automático).` : `Na entrada conta ${R(min.v * FIPE_PCT)}.`;
   log('fipe: consulta', mk.name, modelo, A, achados.length, 'versões');
-  return `Tabela FIPE (${min.ref || 'mês atual'}), ${mk.name} ${A}:\n${linhas}\n${faixa} A Euro considera 80% da FIPE para abater o complemento da entrada (se o veículo tiver saldo devedor, desconta o que falta pagar). O que ainda faltar da entrada pode ir para a entrega das chaves, ser pago em dinheiro ou com FGTS. Diga ao cliente que é uma estimativa e que a conta fecha no escritório. Não diga que o Djhonata vai confirmar o valor.`;
+  return `${avisoVersao}Tabela FIPE (${min.ref || 'mês atual'}), ${mk.name} ${A}:\n${linhas}\n${faixa} A Euro considera 80% da FIPE para abater o complemento da entrada (se o veículo tiver saldo devedor, desconta o que falta pagar). O que ainda faltar da entrada pode ir para a entrega das chaves, ser pago em dinheiro ou com FGTS. Diga ao cliente que é uma estimativa e que a conta fecha no escritório. Não diga que o Djhonata vai confirmar o valor.`;
 }
 // ---------- Agenda do escritório: a assistente consulta e marca (pedido do Djhonata, 11/11/2026). Mesmas regras do link do cliente. ----------
 const AGENDA_HOOK = ENV.AGENDA_HOOK || 'https://hook.us2.make.com/ifgf6ai79h57nseenakwqw18kvjj9u41';
@@ -6679,7 +6698,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
               messages.push({ role: 'assistant', content: (resp.content || []).length ? resp.content : [{ type: 'text', text: '(sem resposta)' }] });
               const resultados = [];
               for (const bl of resp.content || []) {
-                if (bl.type === 'text') { let t = tirarMarcacao(bl.text || ''); try { if (t && !/📋/.test(t)) t = revisorFixo(t, true).texto; } catch (e) { } t = String(t || '').replace(/\[\[tts:\s*([\s\S]*?)\]\]/g, '$1').trim(); if (t && !/^NO_REPLY\b/.test(t)) for (const parte of t.split(/\n-{3,}\n/)) if (parte.trim()) job.respostas.push(parte.trim()); }
+                if (bl.type === 'text') { let t = tirarMarcacao(bl.text || ''); try { if (t && !/📋/.test(t)) t = revisorFixo(t, true).texto; } catch (e) { } try { if (t) t = aplicarTravas({ jid, nome, telefone: ctx.telefone, ultCli: String(((msgs.filter(m => m.de === 'cliente').pop()) || {}).texto || '') }, t, !okTel); } catch (e) { }   /* 15/12/2026 (Igor, programador): Messenger passa pelas travas do gerente (tu/teu), como o WhatsApp */ t = String(t || '').replace(/\[\[tts:\s*([\s\S]*?)\]\]/g, '$1').trim(); if (t && !/^NO_REPLY\b/.test(t)) for (const parte of t.split(/\n-{3,}\n/)) if (parte.trim()) job.respostas.push(parte.trim()); }
                 else if (bl.type === 'tool_use') {
                   const en = bl.input || {}; let r;
                   if (bl.name === 'enviar_arquivo' || bl.name === 'mandar_ao_cliente') r = 'No Messenger não vai vídeo, foto nem áudio: as fotos estão no anúncio. Descreva em texto, em 2 linhas, e siga a conversa.';
