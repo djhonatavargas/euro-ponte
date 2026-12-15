@@ -1151,7 +1151,10 @@ async function executar(nome, entrada, ctx) {
       }
       const r = await enviarArquivo(ctx.jid, caminho, legenda, 'ia', extra);
       ctx.notas.push(`[enviei ${caminho}${legenda ? ' com a legenda: ' + legenda.slice(0, 300) : ''}]`);
-      return caminho !== String(entrada.caminho || '') && r === 'Enviado.' ? `Enviado: ${caminho} (o vídeo/foto da oferta, com a legenda). Não mande mais fotos agora.` : r;
+      if (caminho !== String(entrada.caminho || '') && r === 'Enviado.') return `Enviado: ${caminho} (o vídeo/foto da oferta, com a legenda). Não mande mais fotos agora.`;
+      // 15/12/2026 (Igor, programador): caso Juliana (teste): saiu 1 foto e a Bia disse "Mandei as fotos"; agora a ferramenta diz quantas saíram
+      if (r === 'Enviado.' && !EXT_VID.test(caminho.split('?')[0]) && /\.(?:jpe?g|png|webp|heic)$/i.test(caminho.split('?')[0])) return 'Enviado: saiu 1 foto só. Se falar do envio, diga "mandei uma foto" (nunca "as fotos").';
+      return r;
     }
     if (nome === 'avisar_djhonata') {
       const txt = String(entrada.texto || '').trim(); if (!txt) return 'Aviso vazio: nada enviado.';
@@ -2361,10 +2364,33 @@ function aplicarTravas(f, t, teste) {   // 13/12/2026 (Igor, programador): teste
       tv.vezes = (tv.vezes || 0) + 1; tv.ultima = Date.now(); log('trava do gerente', tv.id || tv.re, f.telefone || f.jid);
     } catch (e) { log('trava do gerente inválida', tv && tv.id, e.message); }
   }
+  try { t = corrigeFalaFixa(f, t, teste); } catch (e) { }
   if (!teste) try { gravarJson(TRAVAS_ARQ, travasGerente); } catch (e) { }
   // 14/12/2026 (Igor, programador): segurança: se sobrar '[[tts:' sem fechar ou ']]' solto, tira a marcação quebrada em vez de mandar ao cliente
   try { const blocos = []; let y = String(t).replace(/\[\[(?:tts|cita|reagir):[^\[\]]*?\]\]/gi, m => '\u0001' + (blocos.push(m) - 1) + '\u0002'); if (/\[\[\s*tts\s*:|\]\]/i.test(y)) { y = y.replace(/\[\[\s*tts\s*:|\]\]/gi, ''); t = y.replace(/\u0001(\d+)\u0002/g, (m, i) => blocos[+i]); log('travas: marcação de áudio quebrada tirada', f.telefone || f.jid); } } catch (e) { }
   return t;
+}
+// 15/12/2026 (Igor, programador): rede de segurança que roda junto com as travas (resposta, retomada, lembrete, follow-up, Messenger e ensaio).
+// (1) "amanhã, dia 19" quando o dia 19 não é amanhã (ensaio 15/12: visita de sábado dita como "amanhã"): troca "amanhã" pelo dia certo (hoje ou o dia da semana).
+// (2) "seu/sua + palavra" dito ao cliente vira "teu/tua" (regra do tu; a trava do gerente deixou passar "sua visita", "seu bairro", "seu amigo" em 14/12). Não mexe em "seu João" (nome) nem quando a frase fala de outra pessoa (ele/ela).
+const DIAS_SEM_PT = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+function corrigeFalaFixa(f, t, teste) {
+  let y = String(t || ''), n1 = 0, n2 = 0;
+  const hoje = new Date(Date.now() - 3 * 3600e3);
+  y = y.replace(/\b(amanh[ãa])(,?\s*(?:\(\s*)?dia\s+)(\d{1,2})\b/gi, (m, am, meio, dd) => {
+    const d = +dd; if (!d || d > 31) return m;
+    for (let k = 0; k <= 14; k++) { const x = new Date(hoje.getTime() + k * 864e5); if (x.getUTCDate() !== d) continue;
+      if (k === 1) return m;
+      n1++; const nome = k === 0 ? 'hoje' : DIAS_SEM_PT[x.getUTCDay()]; return (am[0] === 'A' ? nome[0].toUpperCase() + nome.slice(1) : nome) + meio + dd; }
+    return m;
+  });
+  y = y.replace(/(^|[^\p{L}])(seu|sua|seus|suas)(\s+)(?=\p{Ll})/gu, (m, a, w, sp, off, str) => {
+    if (/\b(?:ele|ela|eles|elas|dele|dela|o cliente|a cliente|o djhonata)\b[^.!?\n]*$/i.test(str.slice(Math.max(0, off - 40), off))) return m;
+    n2++; return a + { seu: 'teu', sua: 'tua', seus: 'teus', suas: 'tuas' }[w] + sp;
+  });
+  y = y.replace(/(^|[.!?]\s+|\n|\[\[tts:\s*)(Seu|Sua|Seus|Suas)(\s+)(?=\p{Ll})/gu, (m, a, w, sp) => { n2++; return a + { Seu: 'Teu', Sua: 'Tua', Seus: 'Teus', Suas: 'Tuas' }[w] + sp; });
+  if ((n1 || n2) && !teste) log('travas fixas: ' + (n1 ? 'amanhã/dia corrigido ' : '') + (n2 ? 'seu/sua -> teu/tua ' + n2 : ''), (f && (f.telefone || f.jid)) || '');
+  return y;
 }
 // 10/12/2026 (Igor, programador): imóvel pronto ou com entrega em até 3 meses é tratado como pronto (regra de 03/12/2026): sai a frase de obra/parcela até a entrega
 const RE_OBRA_TXT = /em constru[çc][ãa]o|\bna planta\b|parcel\w*[^.!?\n]{0,40}at[ée] a entrega|por m[êe]s at[ée] a entrega|at[ée] a entrega das chaves|o resto (?:a gente |tu |voc[eê] )?parcel\w*/i;
@@ -3026,8 +3052,9 @@ function travaConviteSemFgts(ctx, entrada) {
   if (temF && temQ) return '';
   if (ctx.ensaio) ctx.travaFgts = 1; else { estado.travaFgts[ctx.jid] = Date.now(); salvarEstado(); }
   const falta = !temF && !temQ ? 'de FGTS nem de com quem compra' : !temF ? 'de FGTS' : 'de com quem compra';
-  const perg = !temF && !temQ ? '"Tu tem Fundo de Garantia? E vai comprar sozinho ou com alguém que trabalha?"' : !temF ? '"Tu tem Fundo de Garantia?"' : '"Vai comprar sozinho ou com alguém que trabalha?"';
-  return `NÃO OFEREÇA HORÁRIO AINDA (regra COMO CONVIDAR, OBRIGATÓRIO, Djhonata): ele ainda não falou ${falta}. Pergunte numa linha (${perg}), refaça o simular_fluxo com a resposta e só então convide, chamando os dois. Se ele mesmo já pediu um dia e não quiser responder isso, siga com a agenda normalmente.`;
+  // 15/12/2026 (Igor, programador): caso Gilson (teste): com as duas faltando a dica levava a Bia a juntar 3 perguntas; agora vai UMA pergunta só (com quem compra, que decide o convite dos dois)
+  const perg = !temQ ? '"Vai comprar sozinho ou com alguém que trabalha?"' : '"Tu tem Fundo de Garantia?"';
+  return `NÃO OFEREÇA HORÁRIO AINDA (regra COMO CONVIDAR, OBRIGATÓRIO, Djhonata): ele ainda não falou ${falta}. Pergunte só isto, uma pergunta só (${perg}), refaça o simular_fluxo com a resposta e só então convide, chamando os dois. Se ele mesmo já pediu um dia e não quiser responder isso, siga com a agenda normalmente.`;
 }
 function travaRetornoSemCombinado(ctx, entrada) {
   if (/^\s*teste\s*$/i.test(String((entrada || {}).assunto || ''))) return 'Retorno NÃO marcado: assunto "teste" não é combinado com o cliente. Só marque retorno com o que ficou combinado com ele.';
@@ -4053,7 +4080,7 @@ async function verificarRotinas() {
       if (!janela || !rotinaPermitida(jid, 'lembrete')) continue;
       v.enviados = v.enviados || {};
       if (!v.enviados.l24 && agora >= T - 24 * 3600e3 && agora <= T - 12 * 3600e3 && (v.criado || 0) <= T - 22 * 3600e3 && agora - (v.criado || 0) >= 6 * 3600e3) fila.push({ jid, tipo: 'l24', v });   // 16/11/2026: visita marcada há menos de 6 horas não recebe o lembrete da véspera (o Salomão marcou às 18h15 e recebeu o lembrete às 18h16); fica só o do dia
-      else if (v.q.includes('T') && !v.enviados.l2 && agora >= (() => { const d = new Date(T - 3 * 3600e3), h = d.getUTCHours(); return h >= 13 ? Math.min(T - 3 * 3600e3, T - ((h - 9) * 3600e3 + d.getUTCMinutes() * 60e3)) : T - 3 * 3600e3; })() && agora <= T - 50 * 60e3) fila.push({ jid, tipo: 'l2', v });   // 27/11/2026 (Djhonata): visita de tarde recebe a confirmação do dia já de manhã (a partir das 9h)
+      else if (v.q.includes('T') && !v.enviados.l2 && agora >= (() => { const d = new Date(T - 3 * 3600e3), h = d.getUTCHours(); return h >= 13 ? Math.min(T - 3 * 3600e3, T - ((h - 9) * 3600e3 + d.getUTCMinutes() * 60e3)) : T - 3 * 3600e3; })() && agora <= T - 50 * 60e3 && agora - (v.criado || 0) >= 60 * 60e3 && agora - (ultCli(jid) || 0) >= 30 * 60e3) fila.push({ jid, tipo: 'l2', v });   /* 15/12/2026 (Igor, programador): caso Thales: o lembrete do dia saiu segundos depois de ele confirmar; visita marcada há menos de 1 h ou cliente que falou nos últimos 30 min não recebe o lembrete agora */   // 27/11/2026 (Djhonata): visita de tarde recebe a confirmação do dia já de manhã (a partir das 9h)
     }
     // 23/11/2026 (Djhonata): quem recebeu o pedido de confirmação e não respondeu até ~1h antes vira aviso no WhatsApp do Djhonata (ligar ou liberar o horário).
     for (const [jid, v] of Object.entries(estado.visitas || {})) { const T = quandoMs(v.q); if (!T || !v.pediuConf || v.avisoSemConf || agora < T - 70 * 60e3 || agora > T) continue;
@@ -4193,6 +4220,8 @@ const fuFimDoDia = (dow) => dow === 0 ? -1 : minutos(dow === 6 ? FU_FIM_SAB : FU
 const fu = lerJson(FU_F, {});
 for (const v of Object.values(fu)) if (v.status === 'gerando') v.status = 'fila';   // o servidor reiniciou no meio
 for (const v of Object.values(fu)) if (v.status === 'erro' && /JSON|mensagem/.test(v.erro || '') && !v.refeito) { v.status = 'fila'; v.tent = 0; v.refeito = 1; }   // erro de resposta cortada: tenta de novo uma vez
+// 15/12/2026 (Igor, programador): 6 follow-ups ficaram em erro para sempre (texto parecido demais ou ref fora do catálogo). Voltam uma vez para a fila com a dica nova (abaixo, em fuGerarUm)
+for (const v of Object.values(fu)) if (v.status === 'erro' && /parecida demais|n[ãa]o est[áa] no cat[áa]logo/.test(v.erro || '') && (v.refeito || 0) < 2) { v.status = 'fila'; v.tent = 0; v.refeito = 2; }
 const fuRun = { gerando: 0, proximoIntervalo: 0 };
 let fuSalvarTimer = null;
 function salvarFu() { clearTimeout(fuSalvarTimer); fuSalvarTimer = setTimeout(() => gravarJson(FU_F, fu), 800); }
@@ -4431,7 +4460,7 @@ async function fuGerarUm(x) {
   try {
     const jid = acharJid(fuNumero(x.tel) + '@s.whatsapp.net'), temChat = !!chats[jid];
     const system = sistema({ jid: temChat ? jid : '', telefone: x.tel, nome: x.nome, dono: false, notas: [] });
-    const txt = await claudeTexto(system, fuTarefa(x, temChat ? fuConversa(jid) : '') + (x.erro && x.tent > 1 ? '\n\nATENÇÃO: a mensagem anterior foi recusada por este motivo: ' + x.erro + ' Escreva outra sem esse problema.' + (/parecida demais/.test(x.erro) ? ' Ofereça OUTRO imóvel do catálogo (outra ref) e comece a frase de outro jeito.' : '') + (/JSON|não escreveu a mensagem/.test(x.erro) ? ' Devolva um único JSON válido, com o campo "mensagem" preenchido e sem aspas duplas dentro dos textos.' : '') : ''), 1500);
+    const txt = await claudeTexto(system, fuTarefa(x, temChat ? fuConversa(jid) : '') + (x.erro && (x.tent > 1 || (x.refeito || 0) >= 2) ? '\n\nATENÇÃO: a mensagem anterior foi recusada por este motivo: ' + x.erro + ' Escreva outra sem esse problema.' + (/parecida demais/.test(x.erro) ? (x.tent >= 3 || (x.refeito || 0) >= 2 ? ' Desta vez NÃO ofereça imóvel: escreva como atendimento inicial, uma mensagem curta perguntando se ele ainda está procurando imóvel (sem oferta, sem valor), com "imovel" vazio.' : ' Ofereça OUTRO imóvel do catálogo (outra ref) e comece a frase de outro jeito.') : '') + (/n[ãa]o est[áa] no cat[áa]logo/.test(x.erro) ? ' As refs que existem no catálogo hoje são: ' + pastasImoveis().map(n => geoRef(n)).filter(Boolean).slice(0, 150).join(', ') + '.' : '') + (/JSON|não escreveu a mensagem/.test(x.erro) ? ' Devolva um único JSON válido, com o campo "mensagem" preenchido e sem aspas duplas dentro dos textos.' : '') : ''), 1500);
     const i = txt.indexOf('{'), j = txt.lastIndexOf('}'); if (i < 0 || j < i) { log('follow-up: resposta sem JSON', x.tel, JSON.stringify(String(txt).slice(0, 160))); throw new Error('a IA não devolveu o JSON'); }
     const r = JSON.parse(primeiroJson(txt, i) || txt.slice(i, j + 1));   // 10/12/2026 (Igor, programador): lê só o primeiro objeto JSON (erro 'Unexpected non-whitespace character after JSON')
     if (x.status !== 'gerando') return;   // cancelado enquanto a IA pensava (ex.: o cliente voltou a escrever)
@@ -5196,6 +5225,7 @@ try { fs.mkdirSync(FICHAS_DIR, { recursive: true }); } catch (e) { }
 const arqFichaAt = (jid) => path.join(FICHAS_DIR, String(jid).replace(/[^0-9a-zA-Z@._-]/g, '_') + '.json');
 const lerFichaAt = (jid) => lerJson(arqFichaAt(jid), null);
 const fichaAt = { gerando: {}, erros: {}, fila: [], ativos: 0, varrendo: false };
+// 15/12/2026 (Igor, programador): o que entra em "atencao" não entra de novo em "objecoes" (caso Thales: a mesma divergência em duas linhas da folha)
 const SIS_FICHA = `Você monta a FICHA DE ATENDIMENTO de um cliente para o corretor Djhonata (Euro Consultoria Imobiliária, Joinville) ler antes de receber o cliente no escritório. Leia a conversa do WhatsApp e devolva SOMENTE um JSON, sem texto antes nem depois, exatamente neste formato:
 {"imovel":{"pasta":"pasta exata de um dos imóveis enviados ou citados, ou vazio","unidade":"só quando o imóvel tem mais de uma unidade e uma delas foi tratada com o cliente: qual é e se é de ponta ou de meio; senão vazio","medidas":"só as medidas que foram ditas ao cliente, com os números (frente, fundos, abertura); se nenhuma foi dita, vazio"},"fluxo":{"enviado":true,"quando":"DD/MM às HHhMM","linhas":[{"item":"Sinal na assinatura","valor":"R$ 10.000,00"}],"total":"R$ 380.000,00 ou vazio","dito":"condição ou ressalva dita ao cliente, ou vazio","resposta":"o que o cliente respondeu sobre o fluxo"},"quer":["Rótulo: o que ele quer"],"informou":["FGTS: ...","Carteira assinada: ...","Renda: ...","Sinal: ...","Quem compra junto: ..."],"objecoes":[{"ponto":"a dúvida ou objeção, com as palavras dele quando ajudar","status":"Em aberto | Resolvida | Explicada | Respondida","nota":"como ficou, em uma frase"}],"pendencias":["o que foi prometido ao cliente e ainda não foi entregue"],"comecar":["até 3 passos, em ordem, para abrir o atendimento no escritório"],"atencao":["o que foi dito ao cliente diferente do cadastro, ou diferente entre duas mensagens (valor, entrada, tipo do imóvel, data), em uma frase"]}
 Regras:
@@ -5207,7 +5237,7 @@ Regras:
 - "objecoes": toda dúvida ou objeção que apareceu, com o status. "pendencias": promessas em aberto (planta, resposta, retorno).
 - "comecar": comece pelo que está em aberto e pode derrubar a venda.
 - "unidade" e "medidas" ficam vazios quando não há o que dizer: nunca escreva que algo não foi dito, não foi tratado ou não se aplica.
-- "atencao": no máximo 3 itens, só divergência de verdade que o corretor precisa saber antes de atender (ex.: 'No áudio a entrada foi dita como R$ 55.600,00 e no fluxo a entrada soma R$ 65.000,00'; 'O anúncio dizia geminada e o cadastro diz casa sozinha no terreno'). Sem divergência: lista vazia. Não repita a divergência em "unidade", "medidas" nem em "dito".
+- "atencao": no máximo 3 itens, só divergência de verdade que o corretor precisa saber antes de atender (ex.: 'No áudio a entrada foi dita como R$ 55.600,00 e no fluxo a entrada soma R$ 65.000,00'; 'O anúncio dizia geminada e o cadastro diz casa sozinha no terreno'). Sem divergência: lista vazia. Não repita a divergência em "unidade", "medidas" nem em "dito" nem em "objecoes".
 - Mensagens [ia] e [voce] foram enviadas em nome do Djhonata. Frases curtas, português simples, sem emoji. Valores no formato R$ 10.000,00.
 - O JSON tem de ser válido: dentro dos textos nunca use aspas duplas nem quebra de linha. Para citar o cliente use aspas simples ('assim').
 - Cada texto com no máximo 180 caracteres, em frase completa.`;
@@ -5827,20 +5857,31 @@ async function aplicarEtiquetaStatus(jid, novoStatus) {
   const cat = { atendimento: 'atendimento', visita_marcada: 'visita', visita: 'visita', negociacao: 'negociacao', remarcar: 'novo', pausado: 'pausado', sem_perfil: 'semperfil', semperfil: 'semperfil', sem_interesse: 'desistiu', desistiu: 'desistiu' }[st];
   if (!cat) return;
   const t = String((chats[jid] || {}).telefone || pnDe(jid).split('@')[0] || '').replace(/\D/g, '').slice(-8);
-  if (t) { estado.crmStatus = estado.crmStatus || {}; estado.crmStatus[t] = cat; salvarEstado(); }
+  if (t) { estado.crmStatus = estado.crmStatus || {}; if (estado.crmStatus[t] !== cat) crmVaiVem.set(t, { de: estado.crmStatus[t] || '', ts: Date.now() }); estado.crmStatus[t] = cat; salvarEstado(); }   // 15/12/2026 (Igor, programador): guarda de onde veio, para o mapa velho do CRM não desfazer
   try { await definirEtiqueta(jid, cat, await garantirEtiquetas()); } catch (e) { log('etiqueta', e.message); }
 }
+const crmVaiVem = new Map();   // 15/12/2026 (Igor, programador): t8 -> { de: status anterior, ts } da última troca
 async function atualizarStatusCrm(mapa) {
   // O CRM manda o status de cada telefone; só as conversas que mudaram trocam de etiqueta.
   const tel8 = (x) => String(x || '').replace(/\D/g, '').slice(-8);
   const novo = {}; for (const [t, v] of Object.entries(mapa || {})) { const k = tel8(t); if (k.length === 8) novo[k] = v; }
-  const antigo = estado.crmStatus || {}; estado.crmStatus = novo; salvarEstado();
+  const antigo = estado.crmStatus || {};
+  // 15/12/2026 (Igor, programador): etiquetas trocavam de 3 a 11 conversas a cada 5 min (vaivém). O mapa do CRM pode chegar com o status de antes
+  // (o evento da assistente ainda não aplicado, outra janela do CRM aberta ou dois cards com o mesmo telefone). Telefone que volta, em menos de 20 min,
+  // para o status de onde acabou de sair fica como está e vai para o log com o telefone (final), para achar a causa.
+  const vaivem = [];
+  for (const k of Object.keys(novo)) { if (antigo[k] === novo[k]) continue; const vv = crmVaiVem.get(k);
+    if (vv && Date.now() - vv.ts < 20 * 60e3 && vv.de === novo[k] && antigo[k] !== undefined) { vaivem.push(k + ' ' + (novo[k] || '-') + '>' + (antigo[k] || '-')); novo[k] = antigo[k]; continue; }
+    crmVaiVem.set(k, { de: antigo[k] || '', ts: Date.now() }); }
+  if (vaivem.length) log('etiquetas: vaivém do CRM segurado', vaivem.length, vaivem.slice(0, 12).join(', '));
+  if (crmVaiVem.size > 3000) for (const [k, v] of crmVaiVem) if (Date.now() - v.ts > 20 * 60e3) crmVaiVem.delete(k);
+  estado.crmStatus = novo; salvarEstado();
   if (!sock || !conectado || etiquetando.rodando || !Object.keys(etq.labels).length) return 0;
   const mud = new Set(Object.keys(novo).filter(k => antigo[k] !== novo[k]));
   if (!mud.size) return 0;
   const ids = await garantirEtiquetas(); let n = 0;
   for (const jid of Object.keys(chats)) { const t = tel8(chats[jid].telefone || pnDe(jid).split('@')[0]); if (mud.has(t)) { try { if (await definirEtiqueta(jid, catEtiqueta(jid), ids)) n++; } catch (e) { } } }
-  if (n) log('etiquetas atualizadas pelo CRM', n);
+  if (n) log('etiquetas atualizadas pelo CRM', n, [...mud].slice(0, 12).map(k => k + ' ' + (antigo[k] || '-') + '>' + (novo[k] || '-')).join(', '));   // 15/12/2026 (Igor, programador): quais telefones mudaram e para quê
   return n;
 }
 async function desconectarWhatsApp() {
