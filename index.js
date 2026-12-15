@@ -2644,12 +2644,12 @@ function capLimpa(p) {   // a pergunta do cliente em uma frase, sem telefone, CP
   return t.slice(0, 220);
 }
 function capArtigo(im) { const s = semAcento(im); return /^(casas|residencias|unidades)\b/.test(s) ? 'as' : /^(sobrados|geminados|apartamentos)\b/.test(s) ? 'os' : /^(casa|unidade)\b/.test(s) ? 'a' : 'o'; }
-function capTexto(nomeImovel, ref, perguntas) {   // texto aprovado por ele em 15/12/2026: a recomendada, sem o nome do corretor
+function capTexto(nomeImovel, ref, perguntas) {   // 15/12/2026, 15h49 (ele viu as duas primeiras): "não precisa de oi, tudo bem. Só manda o que é ali e pronto". Sem cumprimento, sem nome do corretor e sem fecho
   const L = (perguntas || []).map(capLimpa).filter(Boolean), im = String(nomeImovel || 'imóvel').replace(/\s+/g, ' ').trim();
   if (!L.length) return '';
-  const abre = `Oi, tudo bem? Tenho um cliente vendo ${capArtigo(im)} ${im} (Cód. ${ref}), que é captação tua, e ele me perguntou`;
+  const abre = `Tenho um cliente vendo ${capArtigo(im)} ${im} (Cód. ${ref}), que é captação tua, e ele me perguntou`;
   const min = (x) => /^[A-ZÀ-Ú](?![A-ZÀ-Ú])/.test(x) ? x.charAt(0).toLowerCase() + x.slice(1) : x;   // sigla (FGTS, MCMV) fica como está
-  return (L.length === 1 ? `${abre}: ${min(L[0])}` : `${abre}:\n${L.map(x => '- ' + x).join('\n')}`) + '\n\nTu consegue me passar? 🙏🏼';
+  return L.length === 1 ? `${abre}: ${min(L[0])}` : `${abre}:\n${L.map(x => '- ' + x).join('\n')}`;
 }
 function capAbertas(jid, telefone, agora) {
   const E = estado.capPerg; if (!E || !E.itens) return [];
