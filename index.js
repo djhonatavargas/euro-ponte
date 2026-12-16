@@ -1438,6 +1438,59 @@ function guardarContato(c) {
   if (c.lid && contatos[c.id]) contatos[c.lid] = contatos[c.lid] || contatos[c.id];
   salvarContatos();
 }
+// 16/12/2026 (Djhonata: "preciso que salve todos os contato dos clientes ali pelo o whatsapp sincronizando com o celular com o nome do casal - nome do residencial - unidade ... os que ja tiver salvo com esse padrão ai nao precisa salvar de novo"): CONTATO NA AGENDA
+// Grava o nome do contato no WhatsApp da Euro; com saveOnPrimaryAddressbook o celular salva na agenda dele também. Um por vez, em segundo plano, com pausa entre um e outro.
+const agendaSalvar = { fila: [], feitos: [], chaves: new Set(), rodando: false, inicio: 0, parado: '' };
+function agendaPadrao(n) { return / - .+ - /.test(String(n || '')); }   // "<nomes> - <residencial> - <unidade>"
+function agendaMesmo(a, b) { const f = (x) => semAcento(x).replace(/\s+/g, ' ').trim(); return f(a) === f(b); }
+async function agendaAlvo(tel) {   // { pn, lid, antes } ou { erro }
+  const d = fuNumero(tel); if (d.length < 12 || d.length > 13) return { erro: 'número inválido' };
+  let pn = '', lid = '';
+  for (const k of Object.keys(chats)) { const x = pnDe(k); if (x && x.endsWith('@s.whatsapp.net') && x.split('@')[0] === d) { pn = x; if (k.endsWith('@lid')) lid = k; break; } }
+  if (!pn) {
+    try { const r = (await sock.onWhatsApp(d))[0]; if (!r || !r.exists) return { erro: 'sem WhatsApp' }; pn = String(r.jid || d + '@s.whatsapp.net'); if (r.lid) lid = String(r.lid); }
+    catch (e) { return { erro: 'não consegui conferir o número' }; }
+  }
+  if (!lid) lid = Object.keys(lidPn).find(k => lidPn[k] === pn) || '';
+  return { pn, lid, antes: String(contatos[pn] || (lid && contatos[lid]) || '') };
+}
+async function agendaRodar() {
+  if (agendaSalvar.rodando) return; agendaSalvar.rodando = true; agendaSalvar.parado = '';
+  let esperas = 0, errosSeguidos = 0;
+  try {
+    while (agendaSalvar.fila.length) {
+      if (!sock || !conectado) { if (++esperas > 40) { agendaSalvar.parado = 'WhatsApp desconectado'; break; } await dorme(15000); continue; }
+      const it = agendaSalvar.fila.shift();
+      const r = { i: it.i, t4: String(it.tel).replace(/\D/g, '').slice(-4), nome: it.nome };
+      try {
+        const a = await agendaAlvo(it.tel);
+        if (a.erro) r.motivo = a.erro;
+        else {
+          r.antes = a.antes;
+          if (agendaMesmo(a.antes, it.nome)) r.motivo = 'já salvo com esse nome';
+          else if (agendaPadrao(a.antes) && !it.forcar) r.motivo = 'já salvo no padrão';
+          else if (it.simular) r.motivo = 'simulado: salvaria';
+          else {
+            await sock.addOrEditContact(a.pn, { fullName: it.nome, firstName: it.nome, lidJid: a.lid || undefined, saveOnPrimaryAddressbook: true });
+            contatos[a.pn] = it.nome; if (a.lid) contatos[a.lid] = it.nome; salvarContatos();
+            r.ok = true; errosSeguidos = 0; log('agenda: contato salvo', '…' + r.t4, it.nome);
+          }
+        }
+      } catch (e) {
+        r.motivo = 'erro: ' + String((e && e.message) || e).slice(0, 150); log('agenda: erro ao salvar', '…' + r.t4, r.motivo);
+        if (++errosSeguidos >= 3) { agendaSalvar.feitos.push(r); agendaSalvar.parado = 'parei depois de 3 erros seguidos: ' + r.motivo; agendaSalvar.fila = []; break; }
+      }
+      agendaSalvar.feitos.push(r);
+      await dorme(r.ok ? 4000 : 800);
+    }
+  } finally { agendaSalvar.rodando = false; }
+}
+function agendaAndamento() {
+  const f = agendaSalvar.feitos, conta = (fn) => f.filter(fn).length;
+  return { ok: true, rodando: agendaSalvar.rodando, fila: agendaSalvar.fila.length, inicio: agendaSalvar.inicio, parado: agendaSalvar.parado,
+    resumo: { salvos: conta(x => x.ok), jaComEsseNome: conta(x => x.motivo === 'já salvo com esse nome'), jaNoPadrao: conta(x => x.motivo === 'já salvo no padrão'), simulados: conta(x => x.motivo === 'simulado: salvaria'), semWhatsApp: conta(x => x.motivo === 'sem WhatsApp'), erros: conta(x => /^erro|inválido|conferir/.test(x.motivo || '')) },
+    feitos: f };
+}
 function guardarChat(ch) {
   if (!ch || !jidValido(ch.id || '')) return;
   const c = chats[ch.id] || (chats[ch.id] = {});
@@ -7068,6 +7121,25 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
         else if (ac === 'captador_perguntar') {   // 15/12/2026: UMA mensagem ao captador do imóvel com o que o cliente perguntou. texto = {"ref", "captador": "<código do Loft>", "perguntas": ["..."], "clientes": [{"t8", "nome"}], "pend": ["<chave>"], "simular": true}
           let p = {}; try { p = JSON.parse(String(b.texto || '').trim() || '{}') || {}; } catch (e) { }
           const r = await capPerguntar(p); return json(res, r.corpo, r.http);
+        }
+        else if (ac === 'contato_salvar') {   // 16/12/2026: nome do contato na agenda do WhatsApp da Euro (o celular salva junto). texto = {"itens": [{"i", "tel", "nome"}], "simular": true, "forcar": false}; sem itens: andamento do lote
+          let p = {}; try { p = JSON.parse(String(b.texto || '').trim() || '{}') || {}; } catch (e) { return json(res, { erro: 'texto não é JSON' }, 400); }
+          const itens = Array.isArray(p.itens) ? p.itens : [];
+          if (!itens.length) return json(res, agendaAndamento());
+          if (!sock || !conectado) return json(res, { erro: 'WhatsApp desconectado' }, 409);
+          if (typeof sock.addOrEditContact !== 'function') return json(res, { erro: 'a versão do WhatsApp do servidor não salva contato' }, 409);
+          if (itens.length > 300) return json(res, { erro: 'no máximo 300 por vez' }, 400);
+          if (!agendaSalvar.rodando && !agendaSalvar.fila.length) { agendaSalvar.feitos = []; agendaSalvar.chaves = new Set(); agendaSalvar.inicio = Date.now(); }
+          let novos = 0, repetidos = 0, recusados = 0;
+          for (const x of itens) {
+            const tel = String((x && x.tel) || '').replace(/\D/g, ''), nome = String((x && x.nome) || '').replace(/\s+/g, ' ').trim();
+            if (tel.length < 10 || !nome || nome.length > 100) { recusados++; continue; }
+            const k = fuNumero(tel) + '|' + semAcento(nome) + '|' + (p.simular === true ? 's' : 'r');
+            if (agendaSalvar.chaves.has(k)) { repetidos++; continue; }
+            agendaSalvar.chaves.add(k); agendaSalvar.fila.push({ i: x.i == null ? '' : String(x.i).slice(0, 20), tel, nome, simular: p.simular === true, forcar: p.forcar === true }); novos++;
+          }
+          agendaRodar().catch(e => log('agenda', e.message));
+          return json(res, { ok: true, novos, repetidos, recusados, fila: agendaSalvar.fila.length, simular: p.simular === true });
         }
         else if (ac === 'captador_lista') { let p = {}; try { p = JSON.parse(String(b.texto || '').trim() || '{}') || {}; } catch (e) { } return json(res, capLista(p)); }   // sem texto: abertas e recentes; {"id"}: uma pergunta com o que o captador escreveu; {"ref"}: o que já se sabe do imóvel
         else if (ac === 'captador_fechar') { let p = {}; try { p = JSON.parse(String(b.texto || '').trim() || '{}') || {}; } catch (e) { } const r = capFechar(p); return json(res, r.corpo, r.http); }   // {"id", "resposta": "<o dado em uma frase>"}; sem resposta = fechada sem resposta
