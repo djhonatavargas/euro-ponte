@@ -71,6 +71,9 @@ const ROT_INI = ENV.ROTINA_INI || '08:00', ROT_FIM = ENV.ROTINA_FIM || '21:30';
 // Retomada do mesmo dia (decisão do Djhonata, 12/11/2026): só das 9h às 19h30; o que passar disso sai na manhã seguinte.
 // Lembrete de visita e retorno combinado com o cliente seguem o horário das rotinas (acima).
 let RET_INI = ENV.RETOMADA_INI || '09:00', RET_FIM = ENV.RETOMADA_FIM || '19:30';
+// 16/12/2026 (Djhonata): fim de ano. A agenda fica fechada de 21/12 a 02/01: quem quer vir nesse período marca a partir de segunda, 04/01,
+// e no sábado, 02/01, das 9h às 12h, as visitas de 04/01 a 09/01 marcadas antes recebem UMA mensagem confirmando e mantendo o interesse (lembrete 'lr').
+const FIM_ANO = { de: '2026-12-21', ate: '2027-01-02', volta: '2027-01-04', aviso: '2027-01-02', avisoAte: '2027-01-09' };
 
 const DADOS = path.join(BASE, 'dados');
 const CATALOGO = path.join(BASE, 'catalogo');
@@ -1226,9 +1229,12 @@ async function executar(nome, entrada, ctx) {
       let ocup; try { ocup = await agendaOcupados(); } catch (e) { log('agenda: não abriu', e.message); return falhou; }
       const proximos = (de, n) => { const out = [], [y, mo, d] = de.split('-').map(Number); for (let i = 0; i < 21 && out.length < n; i++) { const dia = iso(new Date(y, mo - 1, d + i)), l = agendaLivres(ocup, dia); if (l.length) out.push(`${diaTxt(dia)}: ${l.map(hh).join(', ')}`); } return out.join(' | ') || 'nenhum nas próximas três semanas'; };
       const data = /^\d{4}-\d{2}-\d{2}$/.test(String(entrada.data || '')) ? String(entrada.data) : '';
-      if (!data) return 'Mande a data no formato AAAA-MM-DD. Próximos horários livres: ' + proximos(iso(agoraSP()), 3) + '.';
+      // 16/12/2026 (Djhonata): fim de ano. De 21/12 a 02/01 não tem visita: a assistente explica, marca a partir de segunda, 04/01, e no dia 2 sai a confirmação.
+      const primeiroLivre = (de) => { const [y, mo, d] = de.split('-').map(Number); for (let i = 0; i < 21; i++) { const dia = iso(new Date(y, mo - 1, d + i)); if (agendaLivres(ocup, dia).length) return dia; } return ''; };
+      const notaFimAno = (d) => iso(agoraSP()) < FIM_ANO.volta && d < FIM_ANO.volta && (d >= FIM_ANO.de || primeiroLivre(d) >= FIM_ANO.volta) ? ' FIM DE ANO (decisão do Djhonata): de 21/12 a 02/01 não tem visita, porque o Djhonata não atende no escritório no fim de ano. Diga isso em poucas palavras (sem falar em férias nem recesso), ofereça horários a partir de segunda, 04/01, e, quando o cliente escolher, já deixe marcado com agenda_visita "marcar".' : '';
+      if (!data) return 'Mande a data no formato AAAA-MM-DD. Próximos horários livres: ' + proximos(iso(agoraSP()), 3) + '.' + notaFimAno(iso(agoraSP()));
       const livres = agendaLivres(ocup, data), marcar = /^marc/i.test(String(entrada.acao || ''));
-      const opcoes = livres.length ? `Livres em ${diaTxt(data)}: ${livres.map(hh).join(', ')}.` : `Sem horário livre em ${diaTxt(data)}. Próximos livres: ${proximos(data, 3)}.`;
+      const opcoes = livres.length ? `Livres em ${diaTxt(data)}: ${livres.map(hh).join(', ')}.` : `Sem horário livre em ${diaTxt(data)}. Próximos livres: ${proximos(data, 3)}.` + notaFimAno(data);
       // 14/11/2026 (Daiane): a ferramenta não sabia que o horário ocupado era do próprio cliente. Ela marcou terça 8h, a assistente consultou de novo,
       // viu o horário como "não livre", disse que a visita não tinha ficado marcada e marcou outro: ficaram quatro horários presos para a mesma cliente.
       // Agora é um cliente, um horário: o horário dele é reconhecido, marcar o mesmo de novo não faz nada e marcar outro TROCA a visita
@@ -1285,8 +1291,9 @@ async function executar(nome, entrada, ctx) {
       { const jA = ctx.jid || 'sem', tA = trocou ? `🔁 Visita REMARCADA pela assistente: ${nomeCli}${ctx.telefone ? ' (' + formatoBR(ctx.telefone) + ')' : ''}, de ${minhaTxt} para ${diaTxt(data)} às ${hh(h)}${noImovel}. Vale só a nova; o horário antigo é liberado na agenda.` : `🔔 Visita marcada pela assistente: ${nomeCli}${ctx.telefone ? ' (' + formatoBR(ctx.telefone) + ')' : ''}, ${diaTxt(data)} às ${hh(h)}${noImovel}.`;
         if (visAvisoPend.has(jA)) clearTimeout(visAvisoPend.get(jA));
         visAvisoPend.set(jA, setTimeout(() => { visAvisoPend.delete(jA); if (Date.now() - (visAvisoFeito.get(jA) || 0) < 6 * 60e3) return; enviarTexto(DONO + '@s.whatsapp.net', tA, 'aviso').catch(() => { }); }, 90e3)); }   // espera 90 s: se o aviso completo da assistente sair antes, este não vai
-      if (trocou) return `Remarcado: agora vale ${diaTxt(data)} às ${hh(h)}, em nome de ${nomeCli}. A visita antiga (${minhaTxt}) foi cancelada e o horário antigo é liberado sozinho na agenda. Confirme ao cliente só o novo dia, a hora e o endereço (${local ? 'NO IMÓVEL: ' + local + '; o Djhonata encontra ele lá' : 'Rua Dona Francisca, 1222 - Saguaçu'}) e diga que o horário antigo foi cancelado. Não mande o link nem peça comprovante.`;
-      return `Marcado na agenda: ${diaTxt(data)} às ${hh(h)}, em nome de ${nomeCli}${noImovel}. Confirme ao cliente o dia, a hora e o endereço (${local ? 'NO IMÓVEL: ' + local + '; diga que o Djhonata encontra ele lá' : 'Rua Dona Francisca, 1222 - Saguaçu'}). Não mande o link nem peça comprovante: já está marcado.`;
+      const posFimAno = iso(agoraSP()) < FIM_ANO.aviso && data >= FIM_ANO.volta && data <= FIM_ANO.avisoAte ? ' A visita é logo depois do fim de ano: diga também que no dia 2 você manda uma mensagem para confirmar.' : '';   // 16/12/2026 (Djhonata)
+      if (trocou) return `Remarcado: agora vale ${diaTxt(data)} às ${hh(h)}, em nome de ${nomeCli}. A visita antiga (${minhaTxt}) foi cancelada e o horário antigo é liberado sozinho na agenda. Confirme ao cliente só o novo dia, a hora e o endereço (${local ? 'NO IMÓVEL: ' + local + '; o Djhonata encontra ele lá' : 'Rua Dona Francisca, 1222 - Saguaçu'}) e diga que o horário antigo foi cancelado. Não mande o link nem peça comprovante.` + posFimAno;
+      return `Marcado na agenda: ${diaTxt(data)} às ${hh(h)}, em nome de ${nomeCli}${noImovel}. Confirme ao cliente o dia, a hora e o endereço (${local ? 'NO IMÓVEL: ' + local + '; diga que o Djhonata encontra ele lá' : 'Rua Dona Francisca, 1222 - Saguaçu'}). Não mande o link nem peça comprovante: já está marcado.` + posFimAno;
     }
     if (nome === 'registrar_crm') {   // visitas: guardadas para os lembretes (também no modo teste, só para o número de teste)
       // "Em negociação" é só de quem já veio ao escritório: quem move para lá é o Djhonata, no CRM. A assistente fica em atendimento.
@@ -4060,7 +4067,7 @@ const RE_ACK = (s) => RE_SO_OK.test(s) || /^(?:(?:muito |mt )?(?:obrigad[oa]s?|o
 // O cliente confirmou a visita? Vale o que ele escreveu DEPOIS do último lembrete: "sim", "confirmo", "combinado" = confirmou; "não vou conseguir", "desmarcar", "imprevisto" = disse que não vem.
 const RE_VIS_NAO = /\b(nao (vou|vamos|consigo|conseguimos|posso|podemos|vai dar|da pra|poderei)|desmarc|remarc|cancel|imprevisto|outro dia|deixa pra)\b/, RE_VIS_SIM = /\b(confirm\w*|sim|ok+|okay|certo|combinado|blz|beleza|estarei|estaremos|vou sim|vamos sim|pode deixar|fechado|ta bom|to indo|estou indo|ate la|show|perfeito|com certeza|pode ser)\b|\u{1F44D}|\u{2705}|\u{1F64F}/u;
 function visitaConfirmacao(jid, v) {
-  const base = Math.max((v.enviados || {}).l24 || 0, (v.enviados || {}).l2 || 0); if (!base) return { conf: '', em: 0, texto: '' };
+  const base = Math.max((v.enviados || {}).l24 || 0, (v.enviados || {}).l2 || 0, (v.enviados || {}).lr || 0); if (!base) return { conf: '', em: 0, texto: '' };   // 16/12/2026: lr = mensagem de 02/01 (volta do fim de ano)
   let r = { conf: '', em: 0, texto: '' };
   for (const m of lerEsp(jid)) { if (m.autor !== 'cliente' || (m.ts || 0) <= base) continue; const t = semAcento(String(m.texto || '')); if (!t.trim()) continue;
     if (RE_VIS_NAO.test(t)) r = { conf: 'nao', em: m.ts, texto: String(m.texto).slice(0, 80) }; else if (RE_VIS_SIM.test(t) && (r.conf !== 'nao' || /\b(confirm\w*|estarei|estaremos|vou sim|vamos sim|to indo|estou indo|consigo sim|vou conseguir)\b/.test(t))) r = { conf: 'sim', em: m.ts, texto: String(m.texto).slice(0, 80) }; }   // 17/11/2026: depois de um "não vou conseguir", um "ok/show, obrigado" é só educação e não vira confirmação
@@ -4156,6 +4163,10 @@ async function verificarRotinas() {
       if (agora > T + 3 * 3600e3) { guardarPassada(jid, v); delete estado.visitas[jid]; salvarEstado(); continue; }
       if (!janela || !rotinaPermitida(jid, 'lembrete')) continue;
       v.enviados = v.enviados || {};
+      { const hj = new Date(agora - 3 * 3600e3), dq = String(v.q || '').slice(0, 10);   // 16/12/2026 (Djhonata): volta do fim de ano: UMA mensagem no sábado, 02/01, das 9h às 12h
+        if (!v.enviados.lr && hj.toISOString().slice(0, 10) === FIM_ANO.aviso && hj.getUTCHours() >= 9 && hj.getUTCHours() < 12 && dq >= FIM_ANO.volta && dq <= FIM_ANO.avisoAte && (v.criado || 0) < Date.parse(FIM_ANO.aviso + 'T03:00:00Z') && agora - (v.criado || 0) >= 6 * 3600e3 && agora - (ultCli(jid) || 0) >= 2 * 3600e3) { fila.push({ jid, tipo: 'lr', v }); continue; }
+        // visita de segunda, 04/01: quem já confirmou na mensagem de 02/01 não recebe o lembrete da véspera no domingo (fica só o do dia)
+        if (!v.enviados.l24 && v.enviados.lr && dq === FIM_ANO.volta && agora >= T - 24 * 3600e3 && visitaConfirmacao(jid, v).conf === 'sim') { v.enviados.l24 = v.enviados.lr; salvarEstado(); continue; } }
       if (!v.enviados.l24 && agora >= T - 24 * 3600e3 && agora <= T - 12 * 3600e3 && (v.criado || 0) <= T - 22 * 3600e3 && agora - (v.criado || 0) >= 6 * 3600e3) fila.push({ jid, tipo: 'l24', v });   // 16/11/2026: visita marcada há menos de 6 horas não recebe o lembrete da véspera (o Salomão marcou às 18h15 e recebeu o lembrete às 18h16); fica só o do dia
       else if (v.q.includes('T') && !v.enviados.l2 && agora >= (() => { const d = new Date(T - 3 * 3600e3), h = d.getUTCHours(); return h >= 13 ? Math.min(T - 3 * 3600e3, T - ((h - 9) * 3600e3 + d.getUTCMinutes() * 60e3)) : T - 3 * 3600e3; })() && agora <= T - 50 * 60e3 && agora - (v.criado || 0) >= 60 * 60e3 && agora - (ultCli(jid) || 0) >= 30 * 60e3) fila.push({ jid, tipo: 'l2', v });   /* 15/12/2026 (Igor, programador): caso Thales: o lembrete do dia saiu segundos depois de ele confirmar; visita marcada há menos de 1 h ou cliente que falou nos últimos 30 min não recebe o lembrete agora */   // 27/11/2026 (Djhonata): visita de tarde recebe a confirmação do dia já de manhã (a partir das 9h)
     }
@@ -4280,6 +4291,11 @@ async function rodarRotina(it) {
     instr = `[PEDIDO DO DJHONATA — não é mensagem do cliente] Retome esta conversa agora. Releia a conversa inteira antes. ${it.instr} Escreva como continuação natural da conversa (sem dizer que o Djhonata pediu), siga todas as regras do atendimento e termine com UMA pergunta simples. É uma retomada só: não prometa mandar outras mensagens.`;
     extra = { rotina: 'retomada' };
     estado.retomadas = estado.retomadas || {}; estado.retomadas[jid] = { base: c.ultCliente || 0, em: Date.now() }; salvarEstado();
+    liberado24h.add(jid);
+  } else if (it.tipo === 'lr') {   // 16/12/2026 (Djhonata): volta do fim de ano, sábado 02/01
+    instr = `[ROTINA AUTOMÁTICA — não é mensagem do cliente] Volta do fim de ano (decisão do Djhonata, 16/12/2026): hoje é sábado, 02/01. A visita deste cliente foi marcada antes do fim de ano e está para ${descreverQuando(it.v.q)}, ${it.v.local ? 'NO IMÓVEL: ' + it.v.local + ' (o Djhonata encontra o cliente lá; não fale do escritório)' : 'no escritório da Euro (Rua Dona Francisca, 1222 - Saguaçu)'}. Releia a conversa inteira. Se o cliente cancelou, desmarcou, disse que não vai ou pediu para remarcar, NÃO mande nada: use registrar_crm com novoStatus remarcar e responda NO_REPLY. Se não, mande UMA mensagem curta, em texto (sem áudio): um feliz ano novo rápido, a visita com o dia da semana, a data, o horário e o lugar, uma frase sobre o imóvel que ele mais gostou nesta conversa (o nome e o que chamou a atenção dele, sem valores) e peça para ele confirmar respondendo aqui. Sem link da agenda e sem valores; não diga que é uma rotina nem fale de férias ou recesso.`;
+    extra = { rotina: 'lembrete' };
+    it.v.enviados = it.v.enviados || {}; it.v.enviados.lr = Date.now(); salvarEstado();
     liberado24h.add(jid);
   } else {
     instr = `[ROTINA AUTOMÁTICA — não é mensagem do cliente] Lembrete de visita (${it.tipo === 'l24' ? '1 de 2, cerca de 24 horas antes' : '2 de 2, no dia, algumas horas antes'}). A visita está marcada para ${descreverQuando(it.v.q)}, ${it.v.local ? 'NO IMÓVEL: ' + it.v.local + ' (o Djhonata encontra o cliente lá; não fale do escritório)' : 'no escritório da Euro (Rua Dona Francisca, 1222 - Saguaçu)'}. Releia a conversa. Se o cliente cancelou, desmarcou, disse que não vai ou pediu para remarcar, NÃO mande lembrete: use registrar_crm com novoStatus remarcar e responda NO_REPLY. Se não, mande um lembrete curto e simpático com o dia, o horário e o endereço, sem valores, sem material novo e sem a agenda. Termine pedindo para ele confirmar (ex.: "Me confirma se fica de pé?").`;
