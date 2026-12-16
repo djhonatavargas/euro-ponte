@@ -1938,10 +1938,12 @@ async function falar(texto, ajustes) {   // ajustes: { voz, modelo, stability, s
   const cfg = Object.assign(vozCfg(), ajustes || {});
   const limpo = falaHumana(texto).slice(0, 2500);
   if (!limpo) throw new Error('texto vazio');
+  // 15/12/2026 (Djhonata): o modelo da voz profissional lê "Djhonata" errado; nomeFala troca o nome só no texto que vai para a voz (a conversa guarda o texto original)
+  const falaTts = cfg.nomeFala ? limpo.replace(/\bDjh?onata\b/gi, String(cfg.nomeFala).trim()) : limpo;
   let erro = '';
   for (const modelo of [...new Set([cfg.modelo || ELEVEN_MODELO, 'eleven_v3', 'eleven_multilingual_v2'])]) {
     let trocarModelo = false;
-    const corpo = { text: cfg.tag && /^eleven_v[34]/.test(modelo) ? String(cfg.tag).trim() + ' ' + limpo : limpo, model_id: modelo };
+    const corpo = { text: cfg.tag && /^eleven_v[34]/.test(modelo) ? String(cfg.tag).trim() + ' ' + falaTts : falaTts, model_id: modelo };
     const vs = ajustesVoz(cfg, modelo); if (Object.keys(vs).length) corpo.voice_settings = vs;
     for (const fmt of ['opus_48000_64', 'mp3_44100_128']) {
       let r;
@@ -1950,7 +1952,8 @@ async function falar(texto, ajustes) {   // ajustes: { voz, modelo, stability, s
       if (r.ok) {
         const buf = Buffer.from(await r.arrayBuffer());
         voz.modelo = modelo; voz.formato = fmt;
-        const misturado = await comFundo(buf, cfg.fundo, cfg.ritmo, cfg.jid, cfg.variante, cfg.distancia).catch(() => null);   // voz + barulhinho de ambiente
+        // 15/12/2026 (Djhonata): a voz profissional já aprendeu o som dos áudios dele (celular, sala); com cru: true ela vai sem o filtro de celular e sem o fundo, igual à amostra que ele aprovou
+        const misturado = cfg.cru ? null : await comFundo(buf, cfg.fundo, cfg.ritmo, cfg.jid, cfg.variante, cfg.distancia).catch(() => null);   // voz + barulhinho de ambiente
         if (misturado) return { buf: misturado, mime: 'audio/ogg; codecs=opus', ptt: true, ext: 'ogg', seg: duracaoOgg(misturado) || estimarSeg(limpo), modelo, fala: limpo };
         if (buf.slice(0, 4).toString('latin1') === 'OggS') return { buf, mime: 'audio/ogg; codecs=opus', ptt: true, ext: 'ogg', seg: duracaoOgg(buf) || estimarSeg(limpo), modelo, fala: limpo };
         const ogg = paraOgg(buf);
@@ -6330,14 +6333,18 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           return json(res, { ok: true, criando: true });
         } else if (ac === 'voz_amostra') {   // 27/11/2026: áudio de teste com a voz, o ritmo e o fundo (texto = JSON { fala, tipo: dia|noite, ritmo }); volta em base64
           let p = {}; try { p = JSON.parse(String(b.texto || '{}')); } catch (e) { }
-          try { const r = await falar(String(p.fala || 'Oi, tudo bem? Aqui é o Djhonata, da Euro.').slice(0, 600), { fundo: ['dia', 'noite'].includes(p.tipo) ? p.tipo : undefined, ritmo: p.ritmo, variante: p.variante, distancia: p.distancia }); return json(res, { ok: true, seg: r.seg, fundo: voz.fundo, modelo: r.modelo, b64: r.buf.toString('base64') }); }
+          // 15/12/2026: aceita também o jeito da voz (voz, modelo, ajustes, cru, nomeFala) para testar antes de trocar a voz que vai para os clientes
+          const ajA = { fundo: ['dia', 'noite'].includes(p.tipo) ? p.tipo : undefined, ritmo: p.ritmo, variante: p.variante, distancia: p.distancia };
+          for (const k of ['modelo', 'stability', 'similarity', 'style', 'speed', 'boost', 'tag', 'cru', 'nomeFala']) if (p[k] !== undefined) ajA[k] = p[k];
+          if (/^[A-Za-z0-9]{10,40}$/.test(String(p.voz || ''))) ajA.voz = p.voz;
+          try { const r = await falar(String(p.fala || 'Oi, tudo bem? Aqui é o Djhonata, da Euro.').slice(0, 600), ajA); return json(res, { ok: true, seg: r.seg, fundo: (ajA.cru !== undefined ? ajA.cru : vozCfg().cru) ? 'sem fundo (cru)' : voz.fundo, modelo: r.modelo, b64: r.buf.toString('base64') }); }
           catch (e) { return json(res, { erro: e.message }, 500); }
         } else if (ac === 'voz_config') {   // salva o jeito da voz (texto = JSON com voz, modelo, stability, similarity, style, speed, boost, tag) ou 'padrao'
           const tx = String(b.texto || '').trim();
           if (tx === 'padrao') delete estado.vozCfg;
           else {
             let p; try { p = JSON.parse(tx); } catch (e) { return json(res, { erro: 'dados inválidos' }, 400); }
-            const campos = ['voz', 'modelo', 'stability', 'similarity', 'style', 'speed', 'boost', 'tag', 'ritmo'];
+            const campos = ['voz', 'modelo', 'stability', 'similarity', 'style', 'speed', 'boost', 'tag', 'ritmo', 'cru', 'nomeFala'];
             estado.vozCfg = Object.assign({}, estado.vozCfg || {}, Object.fromEntries(Object.entries(p || {}).filter(([k]) => campos.includes(k))));
           }
           salvarEstado(); log('jeito da voz:', JSON.stringify(vozCfg()));
