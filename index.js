@@ -5967,7 +5967,8 @@ async function atualizarStatusCrm(mapa) {
   const mud = new Set(Object.keys(novo).filter(k => antigo[k] !== novo[k]));
   if (!mud.size) return 0;
   const ids = await garantirEtiquetas(); let n = 0;
-  for (const jid of Object.keys(chats)) { const t = tel8(chats[jid].telefone || pnDe(jid).split('@')[0]); if (mud.has(t)) { try { if (await definirEtiqueta(jid, catEtiqueta(jid), ids)) n++; } catch (e) { } } }
+  for (const jid of Object.keys(chats)) { const t = tel8((chats[jid] || {}).telefone || pnDe(jid).split('@')[0]);   // 16/12/2026 (Igor, programador): conversa que saiu de chats no meio do laço derrubava a troca de etiquetas (crm_status 'reading telefone')
+  if (mud.has(t)) { try { if (await definirEtiqueta(jid, catEtiqueta(jid), ids)) n++; } catch (e) { } } }
   if (n) log('etiquetas atualizadas pelo CRM', n, [...mud].slice(0, 12).map(k => k + ' ' + (antigo[k] || '-') + '>' + (novo[k] || '-')).join(', '));   // 15/12/2026 (Igor, programador): quais telefones mudaram e para quê
   return n;
 }
