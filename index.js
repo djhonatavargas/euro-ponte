@@ -3077,7 +3077,9 @@ function marcarOrigem(jid, x, texto, ts) {
 }
 const ocupado = new Set();
 // ---------- ENSAIO (26/11/2026, Djhonata): roda uma conversa inventada pela assistente, com as regras e ferramentas de verdade, sem mandar nada no WhatsApp ----------
-let ensaio = { rodando: false, saida: [] };
+// 16/12/2026 (Igor, programador): teste 16/12 (perfil 10, Tatiane): 3 ensaios seguidos voltaram {rodando:false, saida:[]} porque o servidor foi reiniciado (acao atualizar) 1 a 4 min depois de cada um começar, e o ensaio fica só na memória. Agora o atualizar guarda o ensaio que estava rodando e, ao voltar, o painel mostra o que saiu até ali com o motivo
+const ENSAIO_INTERROMPIDO = path.join(DADOS, 'ensaio-interrompido.json');
+let ensaio = (() => { try { const e = JSON.parse(fs.readFileSync(ENSAIO_INTERROMPIDO, 'utf8')); if (e && Date.now() - (e.interrompidoEm || 0) < 2 * 3600e3) { const msg = 'interrompido: o servidor reiniciou (acao atualizar) às ' + new Date(e.interrompidoEm).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }) + ' com o ensaio rodando; rode de novo depois do reinício'; return Object.assign({}, e, { rodando: false, erro: msg, saida: (e.saida || []).concat([{ autor: 'erro', texto: msg }]) }); } } catch (e) { } return { rodando: false, saida: [] }; })();
 const ENSAIO_LEITURA = new Set(['ler_ficha', 'simular_fluxo', 'distancia', 'imoveis_perto', 'fipe_veiculo']);
 // 12/12/2026 (Igor, programador): regra COMO CONVIDAR (OBRIGATÓRIO) não pegava no teste do perfil 12 (Leandro): horário oferecido sem perguntar FGTS nem com quem compra; e retorno marcado na rotina automática sem o cliente combinar nada
 function conversaParaTrava(ctx) { try { if (ctx.ensaio) return (ensaio.saida || []).filter(s => s.autor === 'cliente' || s.autor === 'ia').map(s => ({ autor: s.autor, texto: String(s.texto || '') })); return (lerEsp(ctx.jid) || []).filter(m => m && m.autor !== 'aviso').map(m => ({ autor: m.autor, texto: String(m.texto || '') })); } catch (e) { return []; } }
@@ -6548,6 +6550,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           for (const f of ['index.js', 'painel.html']) { const r = await fetch(REPO + f + '?' + Date.now()); if (!r.ok) return json(res, { erro: 'GitHub ' + r.status + ' em ' + f }, 502); novos[f] = await r.text(); }
           try { new Function(novos['index.js'].replace(/^#!.*\n/, '')); } catch (e) { if (!/import|await/.test(e.message)) return json(res, { erro: 'index.js novo com erro: ' + e.message }, 400); }
           for (const f in novos) fs.writeFileSync(path.join(BASE, f), novos[f]);
+          try { if (ensaio.rodando) { fs.writeFileSync(ENSAIO_INTERROMPIDO, JSON.stringify(Object.assign({}, ensaio, { interrompidoEm: Date.now() }))); log('atualizar: havia ensaio rodando; guardado o que saiu até agora'); } } catch (e) { }   // 16/12/2026 (Igor, programador): ensaio não some no reinício
           log('atualizado pelo CRM; reiniciando');
           json(res, { ok: true, reiniciando: true });
           return setTimeout(() => process.exit(0), 800);
@@ -7079,7 +7082,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           if (Array.isArray(p.msgs) && p.msgs.length) {
             if (ensaio.rodando) return json(res, { erro: 'já tem um ensaio rodando' }, 409);
             ensaio = { rodando: true, inicio: Date.now(), saida: [] };
-            rodarEnsaio(p).catch(e => { ensaio.erro = e.message; log('ensaio', e.message); }).finally(() => { ensaio.rodando = false; ensaio.fim = Date.now(); });
+            rodarEnsaio(p).catch(e => { ensaio.erro = e.message; ensaio.saida.push({ autor: 'erro', texto: e.message }); log('ensaio', e.message); }).finally(() => { ensaio.rodando = false; ensaio.fim = Date.now(); });
             return json(res, { ok: true, comecou: true });
           }
           return json(res, ensaio);
