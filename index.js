@@ -439,6 +439,8 @@ function acharPasta(busca) {
   const ref = /(\d{2,4})/.exec(b);
   if (ref) { const p = ps.find(n => new RegExp(`\\(ref ${ref[1]}\\)`).test(n)); if (p) return p; }
   const porNome = b && ps.find(n => semAcento(n).includes(b)); if (porNome) return porNome;
+  // 15/12/2026 (Igor, programador): teste Bruna: o anúncio escreve "Witmarsun" e a pasta é "rua witmarsum - comasa"; m e n no fim da palavra valem igual
+  const mn = (x) => String(x).replace(/[mn]\b/g, 'n'); const porNomeMN = b && b.length >= 5 && ps.find(n => mn(semAcento(n)).includes(mn(b))); if (porNomeMN) return porNomeMN;
   // pasta sem "(ref N)" no nome (ex.: Residencial Alira = "rua witmarsum - comasa"): procura pela referência e pelo título da ficha
   for (const n of ps) {
     const t = semAcento(lerTexto(path.join(n, 'ficha.md')).slice(0, 800)), tit = (/^#\s*(.+)$/m.exec(t) || [])[1] || '';
@@ -1068,7 +1070,7 @@ async function executar(nome, entrada, ctx) {
     }
     if (nome === 'ler_ficha') {
       const p = acharPasta(entrada.busca || '');
-      if (!p) return 'Imóvel não encontrado no catálogo. Confira a ref no CATALOGO.md.';
+      if (!p) return 'Imóvel não encontrado no catálogo. Confira a ref no CATALOGO.md. Não ofereça outro imóvel no lugar deste como se fosse o mesmo: se o cliente veio por anúncio, rode buscar_imoveis com o bairro do anúncio e mande a menor entrada.';   // 15/12/2026 (Igor, programador): teste Bruna (Witmarsun): a Bia oferecia o João Ebert no lugar
       const ficha = lerTexto(path.join(p, 'ficha.md'));
       const arqs = fs.readdirSync(path.join(CATALOGO, p)).filter(f => EXT_IMG.test(f) || /^video-whatsapp\.mp4$/i.test(f));
       const { video, foto1 } = midiaDaOferta(p);
