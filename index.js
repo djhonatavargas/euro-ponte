@@ -451,6 +451,29 @@ function acharPasta(busca) {
   }
   return null;
 }
+// 16/12/2026 (Djhonata, caso Rua Pica-Pau): a mesma rua pode ter mais de um imóvel (ref 576, sobrado pronto, e ref 986, Geminados Lucia).
+// Pela rua, acharPasta pega sempre o primeiro: as ferramentas passam a avisar quando o texto bate com mais de um, e a ref que não existe vem com as parecidas.
+function pastasPorTexto(busca) {
+  const b = semAcento(busca).trim(); if (b.length < 4 || /\d{2,4}/.test(b)) return [];
+  const mn = (x) => String(x).replace(/[mn]\b/g, 'n'), out = [];
+  for (const n of pastasImoveis()) {
+    const sn = semAcento(n); let ok = sn.includes(b) || (b.length >= 5 && mn(sn).includes(mn(b)));
+    if (!ok) { const tit = semAcento((/^#\s*(.+)$/m.exec(lerTexto(path.join(n, 'ficha.md')).slice(0, 800)) || [])[1] || ''); ok = tit.includes(b); }
+    if (ok) out.push(n);
+  }
+  return out;
+}
+function resumoPasta(n) {
+  const f = dadosDaFicha(n), rf = (/\(ref (\d+)\)/i.exec(n) || [])[1] || '?';
+  return `ref ${rf} (${f.nome}${f.preco ? ', ' + brl(f.preco) : ''}${f.pronto ? ', pronto' : f.entrega ? ', entrega ' + String(f.entrega.mes).padStart(2, '0') + '/' + f.entrega.ano : ''})`;
+}
+function refsParecidas(ref) {
+  const r0 = String(ref || ''), out = [];
+  for (const n of pastasImoveis()) { const r = (/\(ref (\d+)\)/i.exec(n) || [])[1]; if (!r || r === r0 || r.length !== r0.length) continue; let d = 0; for (let i = 0; i < r.length; i++) if (r[i] !== r0[i]) d++; if (d === 1) out.push(n); }
+  return out.slice(0, 4);
+}
+function ambiguoTxt(busca, cand) { return `"${String(busca || '').slice(0, 60)}" bate com ${cand.length} imóveis do catálogo: ${cand.slice(0, 6).map(resumoPasta).join('; ')}. Não escolha por conta: chame de novo com a ref do imóvel certo (pelo anúncio, pela conversa ou pelo que o Djhonata pediu). Se não der para saber qual é, pergunte qual deles.`; }
+function parecidasTxt(busca) { const rq = (/(\d{2,4})/.exec(String(busca || '')) || [])[1], par = rq ? refsParecidas(rq) : []; return par.length ? `A ref ${rq} não está no catálogo. Refs parecidas (pode ser erro de digitação): ${par.map(resumoPasta).join('; ')}. Se foi o Djhonata que pediu, pergunte se ele quis dizer uma delas. ` : ''; }
 const EXT_IMG = /\.(jpe?g|png|webp)$/i, EXT_VID = /\.(mp4)$/i;
 // ---------- simulação do pagamento (o Djhonata pediu: a assistente monta e manda sozinha, 10/11/2026) ----------
 // Financiamento = 80% do que for mais atrativo para o cliente: a avaliação do banco, quando está acima do preço; senão, o próprio
@@ -576,8 +599,9 @@ function ofertaTabelaTexto() {
 const POS_MAX_CHAVES = 20000;   // 08/12/2026 (Djhonata): "pós-chaves... até umas 20 mil" e depende da proposta e da reunião com a construtora
 const PARC_MIN_OBRA = 800;   // 15/12/2026 (Igor, programador): parcela mínima da entrada na planta (decisão do Djhonata, caso Michael)
 function simularFluxo(e) {
+  { const cand = pastasPorTexto(String(e.imovel || '')); if (cand.length > 1) return { erro: ambiguoTxt(e.imovel, cand) }; }   // 16/12/2026: rua com mais de um imóvel
   const pasta = acharPasta(String(e.imovel || ''));
-  if (!pasta) return { erro: 'Imóvel não encontrado no catálogo: confira a ref no CATALOGO.md e tente de novo.' };
+  if (!pasta) return { erro: parecidasTxt(e.imovel) + 'Imóvel não encontrado no catálogo: confira a ref no CATALOGO.md e tente de novo.' };
   const f = dadosDaFicha(pasta);
   if (!f.preco) return { erro: 'Esse imóvel está sem preço na ficha: não monte simulação; diga que o valor certo você confirma e convide para o escritório.' };
   const num = (v, pad) => { const n = Number(v); return isFinite(n) && n > 0 ? n : pad; };
@@ -966,7 +990,8 @@ async function executar(nome, entrada, ctx) {
   try {
     if (nome === 'ler_regra') return lerRegraDemanda(entrada || {});
     if (nome === 'distancia') {
-      const p = acharPasta(entrada.imovel || ''); if (!p) return 'Imóvel não encontrado no catálogo. Confira a ref no CATALOGO.md.';
+      { const cand = pastasPorTexto(entrada.imovel || ''); if (cand.length > 1) return ambiguoTxt(entrada.imovel, cand); }   // 16/12/2026: rua com mais de um imóvel
+      const p = acharPasta(entrada.imovel || ''); if (!p) return parecidasTxt(entrada.imovel) + 'Imóvel não encontrado no catálogo. Confira a ref no CATALOGO.md.';
       const NAO_SEI = 'Não consegui calcular o trajeto agora. NÃO diga que é perto nem que é longe: diga que vai confirmar o tempo de trajeto e siga o atendimento.';
       let g = null, l = null; try { g = await geoImovel(p); l = await geoLugar(entrada.lugar || ''); } catch (e) { log('geo', e.message); return NAO_SEI; }
       if (!g) return NAO_SEI;
@@ -1085,8 +1110,9 @@ async function executar(nome, entrada, ctx) {
       return (contaPadrao ? 'CONTA PADRÃO (Djhonata 16/12): é o exemplo com R$ 10 mil de sinal; diga isso e depois pergunte quanto ele tem para ajustar. ' : '') + `Se o cliente perguntou quanto fica por mês ou a parcela, mande ANTES do bloco uma mensagem de uma linha com a resposta direta ${(() => { const pm = ((/parcela (R\$ [\d.,]+)/.exec(String(r.resumo || '')) || [])[1] || '').replace(/[.,]+$/, ''); return pm ? '(use o valor da parcela que está no bloco: "Fica ' + pm + ' por mês até a entrega."; nunca diga outro valor de parcela, porque o cliente compara com o bloco)' : !(Number(r.parcelas) > 0) ? '(este imóvel está PRONTO ou entrega em até 3 meses: não existe parcela até a entrega. Diga numa mensagem curta que a entrada vai na assinatura (o sinal e o FGTS entram ali) e que o que faltar fica como está no bloco. NUNCA fale em "até a entrega", "ficar sem parcela" nem "pagar um valor por mês pra aumentar a entrada")' /* 15/12/2026 (Igor, programador): teste Marcelo (Inovalar II, ref 664): imóvel pronto recebia a frase de obra */ : '(o bloco não tem parcela até a entrega: em imóvel em construção isso quer dizer que o sinal e o FGTS já cobrem a entrada. Diga isso numa mensagem curta, com as duas opções (Djhonata, 03/12/2026): "Com o teu sinal e o FGTS a entrada já fica coberta. Até a entrega tu escolhe: ficar sem parcela e ir guardando pra mobiliar e fazer as melhorias quando se mudar, ou pagar um valor por mês pra aumentar a entrada e baixar o financiamento." Nunca diga valor de parcela que não está no bloco)'; })()} (Djhonata, 27/11/2026). Depois mande o bloco abaixo ao cliente por TEXTO, do jeito que está, SOZINHO numa mensagem: não escreva nada dentro dele, porque o cliente encaminha esse bloco para a esposa, o marido ou a família junto com o vídeo do imóvel (o sistema separa o bloco numa mensagem própria). Depois, em OUTRA mensagem, curta, ${depois}.${fecho}\n\n${r.texto}`;
     }
     if (nome === 'ler_ficha') {
+      { const cand = pastasPorTexto(entrada.busca || ''); if (cand.length > 1) return ambiguoTxt(entrada.busca, cand); }   // 16/12/2026: rua com mais de um imóvel
       const p = acharPasta(entrada.busca || '');
-      if (!p) return 'Imóvel não encontrado no catálogo. Confira a ref no CATALOGO.md. Não ofereça outro imóvel no lugar deste como se fosse o mesmo: se o cliente veio por anúncio, rode buscar_imoveis com o bairro do anúncio e mande a menor entrada.';   // 15/12/2026 (Igor, programador): teste Bruna (Witmarsun): a Bia oferecia o João Ebert no lugar
+      if (!p) return parecidasTxt(entrada.busca) + 'Imóvel não encontrado no catálogo. Confira a ref no CATALOGO.md. Não ofereça outro imóvel no lugar deste como se fosse o mesmo: se o cliente veio por anúncio, rode buscar_imoveis com o bairro do anúncio e mande a menor entrada.';   // 15/12/2026 (Igor, programador): teste Bruna (Witmarsun): a Bia oferecia o João Ebert no lugar
       const ficha = lerTexto(path.join(p, 'ficha.md'));
       const arqs = fs.readdirSync(path.join(CATALOGO, p)).filter(f => EXT_IMG.test(f) || /^video-whatsapp\.mp4$/i.test(f));
       const { video, foto1 } = midiaDaOferta(p);
