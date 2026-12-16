@@ -3168,7 +3168,9 @@ async function rodarEnsaioCorpo(p, jid, ctx, ensaioOrig) {
   // 12/12/2026 (Igor, programador): origem 'followup' (ou qualquer historico): mensagens anteriores (ex.: o follow-up do Rafa) antes da 1ª fala do cliente
   if (Array.isArray(p.historico) && p.historico.length) {
     for (const h of p.historico.slice(0, 30)) {
-      const ia = /^(ia|corretor|assistente|assistant|djhonata|rafa|bia|euro|n[óo]s|eu|vendedor|follow-?up|fu)$/i.test(String((h && (h.autor || h.de || h.quem || h.role || h.from)) || '').trim()), t = String((h && h.texto) || h || '').slice(0, 3000); if (!t) continue;
+      // 16/12/2026 (Igor, programador): histórico em texto puro ("Bia (28/11): ...") vinha como fala do cliente; o autor sai do começo do texto
+      const autH = String((h && (h.autor || h.de || h.quem || h.role || h.from)) || ((/^\s*([^:()]{1,20}?)\s*(?:\([^)]{0,30}\))?\s*:/.exec(String(typeof h === 'string' ? h : (h && h.texto) || '')) || [])[1] || '')).trim();
+      const ia = /^(ia|corretor|assistente|assistant|djhonata|rafa|bia|euro|n[óo]s|eu|vendedor|follow-?up|fu)$/i.test(autH), t = String((h && h.texto) || h || '').slice(0, 3000); if (!t) continue;
       const role = ia ? 'assistant' : 'user', ult = messages[messages.length - 1];
       if (!messages.length && role === 'assistant') messages.push({ role: 'user', content: [{ type: 'text', text: '[início da conversa anterior]' }] });
       if (ult && ult.role === role) ult.content.push({ type: 'text', text: t }); else messages.push({ role, content: [{ type: 'text', text: t }] });
