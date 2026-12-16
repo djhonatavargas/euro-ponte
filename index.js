@@ -1154,8 +1154,11 @@ async function executar(nome, entrada, ctx) {
         if (extra) delete ctx.ofertas[pasta];
         return 'Não enviado: esse arquivo já foi enviado antes nesta conversa. Não reenvie e NUNCA diga que está mandando agora ("essa é a planta", "segue"): se o cliente perguntou dele, diga que é o mesmo que você mandou antes, mais acima na conversa, e continue.';
       }
-      const r = await enviarArquivo(ctx.jid, caminho, legenda, 'ia', extra);
-      ctx.notas.push(`[enviei ${caminho}${legenda ? ' com a legenda: ' + legenda.slice(0, 300) : ''}]`);
+      // 16/12/2026 (Igor, programador): ronda 15/12 (Casa Cidade de Damasco, ref 768): a legenda do vídeo da oferta era escrita pela IA e variava ("geminada térrea" x "sozinha no terreno"). Na oferta com vídeo vai a descrição pronta da ficha, como a regra manda
+      let legOf = ''; try { if (extra && !ctx.dono) legOf = legendaDaOferta(caminho); } catch (e) { }
+      if (legOf && legOf !== legenda) log('oferta: legenda da ficha no lugar da escrita pela IA', ctx.jid, pasta);
+      const r = await enviarArquivo(ctx.jid, caminho, legOf || legenda, 'ia', extra);
+      ctx.notas.push(`[enviei ${caminho}${(legOf || legenda) ? ' com a legenda: ' + (legOf || legenda).slice(0, 300) : ''}]`);
       if (caminho !== String(entrada.caminho || '') && r === 'Enviado.') return `Enviado: ${caminho} (o vídeo/foto da oferta, com a legenda). Não mande mais fotos agora.`;
       // 15/12/2026 (Igor, programador): caso Juliana (teste): saiu 1 foto e a Bia disse "Mandei as fotos"; agora a ferramenta diz quantas saíram
       if (r === 'Enviado.' && !EXT_VID.test(caminho.split('?')[0]) && /\.(?:jpe?g|png|webp|heic)$/i.test(caminho.split('?')[0])) return 'Enviado: saiu 1 foto só. Se falar do envio, diga "mandei uma foto" (nunca "as fotos").';
@@ -3166,10 +3169,12 @@ async function rodarEnsaioCorpo(p, jid, ctx, ensaioOrig) {
     { rot: 'Passaram 3 dias sem resposta', instr: '[ROTINA AUTOMÁTICA — não é mensagem do cliente] Follow-up automático 2 de 2 (depois da retomada do primeiro dia): o cliente parou de responder há 3 dias. Releia a conversa inteira. ' + RET_ANALISE + ' Mande UMA mensagem curta (até 2 frases), natural, na voz do Djhonata: convide para vir ao escritório (ou ver o imóvel): se ele já disse dias ou horários que pode, ofereça dois horários livres de agenda_visita dentro disso; se não disse, pergunte o dia (\"Que dia fica melhor pra ti, sábado de manhã ou algum dia depois do trabalho?\"), regra PERGUNTE O DIA ANTES DOS HORÁRIOS (Djhonata, 04/12/2026); é a última tentativa automática, sem dizer isso a ele. Nunca repita frase, pergunta, dia ou horário que já mandou (os horários antigos já passaram), nunca "e aí, pensou?", nunca cobre resposta. Responda só NO_REPLY se: ele disse que não quer, desistiu, comprou com outro, está sem perfil, combinou de retornar numa data que ainda não chegou.' }
   ];
   const filaE = (Array.isArray(p.msgs) ? p.msgs : []).slice(0, 30).concat(p.persona ? Array(Math.min(20, Number(p.turnos) || 10)).fill(null) : []);   // 26/11/2026: cliente simulado (persona) responde a cada fala da assistente
-  let turnoE = 0, extrasE = 0;
+  let turnoE = 0, extrasE = 0, fimCedoE = 0;
   for (let m of filaE) {
     if (m === null) {
       m = await clienteSimulado(String(p.persona));
+      // 16/12/2026 (Igor, programador): teste 16/12 (perfil 8 Gilson): o cliente simulado escrevia FIM com a Bia ainda perguntando o nome e sem agenda_visita marcar; aí o ensaio acabava antes da visita entrar na agenda. Com pergunta aberta e sem marcação, ele responde a pergunta (até 2 vezes por ensaio)
+      try { for (let k = 0; k < 2 && m && /^FIM\b/.test(m.trim()) && fimCedoE < 2; k++) { const ultIa = String(((ensaio.saida.filter(s => s.autor === 'ia').pop()) || {}).texto || '').trim(), marcou = ensaio.saida.some(s => s.autor === 'ferramenta' && /^agenda_visita \{"acao":"marc/i.test(s.texto)); if (marcou || !/\?/.test(ultIa.slice(-200))) break; fimCedoE++; m = await clienteSimulado(String(p.persona), 'ATENÇÃO: o corretor ainda te fez uma pergunta (última mensagem dele) e a visita ainda não foi marcada na agenda. Responda essa pergunta como o cliente responderia; não escreva FIM agora.'); } } catch (e) { }
       if (m && /^(FIM|ERRO)\b/.test(m.trim())) { ensaio.saida.push({ autor: 'fim', texto: m }); break; }
       if (!m || /^SUMIU\b/.test(m.trim())) {
         // 03/12/2026 (Djhonata): atendimento completo no teste. Cliente que some recebe o que receberia de verdade: retorno combinado (se houve),
@@ -3713,6 +3718,8 @@ async function responder(f) {
         if (t) textosIA.push(t.slice(0, 200));
         if (!t || /^NO_REPLY\b/.test(t) || /^nada a fazer\W*$/i.test(t)) continue;
         if (segura3p || seguraInv) continue;
+        // 16/12/2026 (Igor, programador): caso Jacy (15/12 11:17): para uma fala do cliente saíram 3 respostas ("Combinado ✅ / Mais ou menos quando...", depois "Tranquilo 🙏🏼" e "Combinado ✅"). Mensagem que é só um "combinado/tranquilo, Fulano" não sai se a conversa já foi respondida com um desses nos últimos 3 min
+        if (!f.dono && !f.rotina) { try { if (soAckIA(t) && lerEsp(f.jid).some(m => m.autor === 'ia' && Date.now() - (m.ts || 0) < 3 * 60e3 && soAckIA(String(m.texto || '').split(/\n|[.!?](?:\s|$)/)[0]))) { ctx.ackDescartado = 1; log('resposta repetida descartada (só "combinado/tranquilo" de novo)', f.telefone || f.jid, t.slice(0, 60)); continue; } } catch (e) { } }
         // o Djhonata pode ter desligado a assistente nessa conversa enquanto ela pensava
         if (!f.dono && !podeResponder(f.jid, f.telefone) && !ctx.autoTrava) { log('resposta descartada (pausada no meio)', f.jid); return; }   // 02/12/2026: pedido do Djhonata no chat dele nunca é descartado
         // começou a digitar enquanto ela pensava: segura a resposta (uma vez) e responde quando ele terminar
@@ -3735,7 +3742,7 @@ async function responder(f) {
     // terminou sem falar nada com o cliente (resposta vazia, ou só usou ferramenta): pede a resposta.
     // 1ª vez: como ele prefere (áudio, se mandou ou pediu); 2ª vez: em texto, para o cliente nunca ficar sem resposta.
     const disseNoReply = textosIA.some(t => /^NO_REPLY\b/.test(t) || /^nada a fazer\W*$/i.test(t));
-    if (!saida.length && cutucou < 2 && !f.rotina && !f.dono && (usouFerramenta || !disseNoReply) && sock && conectado) {
+    if (!saida.length && cutucou < 2 && !f.rotina && !f.dono && !ctx.ackDescartado && (usouFerramenta || !disseNoReply) && sock && conectado) {
       cutucou++; log('IA terminou sem responder (' + paradas.slice(-1)[0] + '); pedindo a resposta', cutucou, f.telefone || f.jid);
       const querAudio = cutucou === 1 && ELEVEN_KEY && (ctx.audioAgora || ((estado.prefAudio || {})[f.jid] > 0));
       messages.push({ role: 'user', content: [{ type: 'text', text: '(sistema) Você ainda não mandou nenhuma mensagem ao cliente nesta vez. Responda agora ao que ele disse' + (querAudio ? ', em áudio ([[tts:...]]), porque ele mandou ou pediu áudio' : cutucou === 2 ? ', em TEXTO' : '') + '. Se realmente não houver nada a responder, escreva só NO_REPLY.' }] });
@@ -5426,6 +5433,12 @@ function motivoNaoLer(jid) {
 // Mensagem que só encerra a conversa ("ok valeu", "obrigada, boa noite", "de nada", "fechou", "tá bom então"): não é cliente esperando resposta.
 // Cumprimento sozinho ("boa tarde") conta como assunto novo. Recebe o texto já sem acento e sem emoji.
 const PAL_FIM = new Set('ok okay oki blz beleza certo certinho ta tah bom boa entao tudo bem valeu vlw obrigado obrigada obrigadao obg obgd obgda obgdo brigado brigada brigadao muito mto mt de nada denada dnd imagina fechou fechado fecho combinado show top otimo otima perfeito perfeita legal massa joia sim isso entendi tendi entendido amem deus abencoe te lhe abraco abracos noite tarde dia amigo amiga querido querida eu que agradeco agradecemos a atencao pela pelo sem duvida duvidas igualmente tmj por mesmo viu grato grata gratidao disponha ate mais logo tchau flw falou e o um bjs bjo beijo beijos excelente maravilha oi ola opa'.split(' '));
+// 16/12/2026 (Igor, programador): mensagem da IA que é só confirmação curta ("Combinado, Jacy ✅", "Tranquilo, Jacy.🙏🏼"); aceita uma palavra de fora (o nome)
+function soAckIA(t) {
+  const w = semAcento(String(t || '')).replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean); if (!w.length || w.length > 5) return false;
+  const ack = p => PAL_FIM.has(p) || ['tranquilo', 'tranquila', 'tranquilidade', 'certinho', 'anotado'].includes(p);
+  const fora = w.filter(p => !ack(p)); return fora.length <= 1 && w.some(p => ['combinado', 'tranquilo', 'tranquila', 'tranquilidade', 'fechado', 'fechou', 'beleza', 'blz', 'certo', 'certinho', 'perfeito', 'perfeita', 'show', 'anotado', 'ok', 'otimo', 'otima', 'joia'].includes(p));
+}
 function soEncerramento(x) {
   x = String(x || '').toLowerCase(); if (RE_ACK(x)) return true;
   const w = x.replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean); if (!w.length) return true;
