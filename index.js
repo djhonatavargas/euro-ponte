@@ -733,6 +733,8 @@ function textoRecenteCliente(jid) {   // o que o cliente mandou desde a última 
 }
 // Projeto ou planta do imóvel (pedido do Djhonata, 13/11/2026): quando o cliente pede a planta, o projeto vai. Arquivo de projeto = PDF da pasta, ou imagem com "projeto" ou "planta" no nome.
 const EH_PROJETO = /\.pdf$|(projeto|planta)[^\\/]*\.(jpe?g|png|webp)$/i;
+// 16/12/2026 (Igor, programador): resposta que diz que já mandou o projeto/planta/PDF (caso final 6279)
+const RE_DISSE_MANDEI_PROJ = /\b(?:te |j[áa] |acabei de )?(?:mandei|enviei)\b[^.?!\n]{0,80}\b(?:projetos?|plantas?|pdf|arquivos?)\b|\b(?:projetos?|plantas?|pdf|arquivos?)\b[^.?!\n]{0,60}\b(?:mandei|enviei)\b/i;
 function projetosDaPasta(p) { try { return fs.readdirSync(path.join(CATALOGO, p)).filter(f => EH_PROJETO.test(f)).map(f => `${p}/${f}`); } catch (e) { return []; } }
 // 12/12/2026 (check-up do Djhonata, caso Rosane): "Quer ver a planta dele?" -> "SIM" não contava como pedido: o projeto era barrado e a resposta virava outra pergunta.
 // Agora o sim curto a uma oferta nossa de planta, projeto ou fotos vale como pedido.
@@ -3787,6 +3789,8 @@ async function responder(f) {
         let t = bloco.text.trim();
         // 12/12/2026 (check-up do Djhonata, caso Daniel): comando escrito no texto ("[enviar_arquivo: pasta/video.mp4 ...]") vira envio de verdade e sai do texto
         if (!f.dono) { try { const cmds = comandosEscritos(t); if (cmds.lista.length || cmds.texto !== t) { t = cmds.texto; for (const cam of cmds.lista.slice(0, 2)) { const rA = await executar('enviar_arquivo', { caminho: cam, legenda: legendaDaOferta(cam) }, ctx); if (ctx.notas.length) saida.push(ctx.notas.pop()); log('comando escrito virou envio de verdade', f.telefone || f.jid, cam.slice(0, 90), String(rA).slice(0, 80)); } } } catch (e) { log('comando escrito: falhou', e.message); } }
+        // 16/12/2026 (Igor, programador): caso final 6279 (ref 665): a Bia disse "o projeto, que já te mandei aí em PDF" sem ter mandado arquivo nenhum. Se a resposta diz que mandou o projeto/planta/PDF e nada de projeto saiu nesta conversa, o servidor manda o projeto da pasta do imóvel antes do texto (só quando dá para saber qual: um arquivo só, ou o nome dele citado)
+        if (!f.dono && !f.rotina && t && RE_DISSE_MANDEI_PROJ.test(t)) { try { const jaFoi = lerEsp(f.jid).some(m => m.autor !== 'cliente' && EH_PROJETO.test(String(m.arquivo || '').split('?')[0])); if (!jaFoi) { const im = imovelDaConversa(f.jid), projs = im ? projetosDaPasta(im.pasta) : [], tl = semAcento(t).toLowerCase(); const esc = projs.length === 1 ? projs : projs.filter(c => tl.includes(semAcento(path.basename(c).replace(/\.\w+$/, '')).toLowerCase())); if (esc.length >= 1 && esc.length <= 4) { for (const c of esc) { const rP = await enviarArquivo(f.jid, c, '', 'ia'); log('disse que mandou o projeto sem mandar: mandei agora', f.telefone || f.jid, c.slice(0, 90), String(rP).slice(0, 60)); await dorme(1200); } anotar(f.jid, 'assistant', `(o servidor enviou o projeto: ${esc.map(c => path.basename(c)).join(', ')})`); } else log('disse que mandou o projeto sem mandar (não achei qual projeto mandar)', f.telefone || f.jid, (im && im.pasta) || '', projs.length); } } catch (e) { log('projeto dito e não mandado: falhou', e.message); } }
         if (t) textosIA.push(t.slice(0, 200));
         if (!t || /^NO_REPLY\b/.test(t) || /^nada a fazer\W*$/i.test(t)) continue;
         if (segura3p || seguraInv) continue;
