@@ -1443,16 +1443,23 @@ function guardarContato(c) {
 const agendaSalvar = { fila: [], feitos: [], chaves: new Set(), rodando: false, inicio: 0, parado: '' };
 function agendaPadrao(n) { return / - .+ - /.test(String(n || '')); }   // "<nomes> - <residencial> - <unidade>"
 function agendaMesmo(a, b) { const f = (x) => semAcento(x).replace(/\s+/g, ' ').trim(); return f(a) === f(b); }
-async function agendaAlvo(tel) {   // { pn, lid, antes } ou { erro }
+async function agendaAlvo(tel) {   // { pn, lid, antes, troca } ou { erro }
   const d = fuNumero(tel); if (d.length < 12 || d.length > 13) return { erro: 'número inválido' };
-  let pn = '', lid = '';
-  for (const k of Object.keys(chats)) { const x = pnDe(k); if (x && x.endsWith('@s.whatsapp.net') && x.split('@')[0] === d) { pn = x; if (k.endsWith('@lid')) lid = k; break; } }
+  let pn = '', lid = '', troca = '';
+  const mesmoFinal = [];   // conversas com os mesmos 8 últimos dígitos e outro DDD (CRM e Loft às vezes têm o DDD errado)
+  for (const k of Object.keys(chats)) {
+    const x = pnDe(k); if (!x || !x.endsWith('@s.whatsapp.net')) continue;
+    const n = x.split('@')[0];
+    if (n === d) { pn = x; if (k.endsWith('@lid')) lid = k; break; }
+    if (n.slice(-8) === d.slice(-8)) mesmoFinal.push({ x, k });
+  }
+  if (!pn) { const u = [...new Set(mesmoFinal.map(a => a.x))]; if (u.length === 1) { pn = u[0]; const a = mesmoFinal.find(m => m.k.endsWith('@lid')); if (a) lid = a.k; troca = 'usei o DDD ' + pn.split('@')[0].slice(2, 4) + ' da conversa'; } }
   if (!pn) {
     try { const r = (await sock.onWhatsApp(d))[0]; if (!r || !r.exists) return { erro: 'sem WhatsApp' }; pn = String(r.jid || d + '@s.whatsapp.net'); if (r.lid) lid = String(r.lid); }
     catch (e) { return { erro: 'não consegui conferir o número' }; }
   }
   if (!lid) lid = Object.keys(lidPn).find(k => lidPn[k] === pn) || '';
-  return { pn, lid, antes: String(contatos[pn] || (lid && contatos[lid]) || '') };
+  return { pn, lid, troca, antes: String(contatos[pn] || (lid && contatos[lid]) || '') };
 }
 async function agendaRodar() {
   if (agendaSalvar.rodando) return; agendaSalvar.rodando = true; agendaSalvar.parado = '';
@@ -1466,7 +1473,7 @@ async function agendaRodar() {
         const a = await agendaAlvo(it.tel);
         if (a.erro) r.motivo = a.erro;
         else {
-          r.antes = a.antes;
+          r.antes = a.antes; if (a.troca) r.troca = a.troca;
           if (agendaMesmo(a.antes, it.nome)) r.motivo = 'já salvo com esse nome';
           else if (agendaPadrao(a.antes) && !it.forcar) r.motivo = 'já salvo no padrão';
           else if (it.simular) r.motivo = 'simulado: salvaria';
