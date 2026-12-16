@@ -2330,6 +2330,21 @@ setInterval(() => {
     const s0 = sock; setTimeout(() => { try { if (sock === s0) s0.end(new Error('vigia: sem receber mensagens')); } catch (e) { log('vigia erro', e && e.message); } }, 4000);
   } catch (e) { }
 }, 5 * 60e3);
+// 16/12/2026 (Djhonata): o modo teste esquecido ligado deixa os clientes sem resposta e o follow-up parado (26/11: 2h43; 16/12: 1h08).
+// Com 30 min ligado, avisa o Djhonata no WhatsApp; se seguir ligado, avisa de novo a cada 2h (só das 8h às 21h). Não desliga sozinho: quem decide é ele.
+setInterval(() => {
+  try {
+    const t = estado.teste; if (!t || !t.ativo || !conectado || !sock) return;
+    if (!t.desde) { t.desde = Date.now(); salvarEstado(); return; }
+    const h = agoraSP().getUTCHours(); if (h < 8 || h >= 21) return;
+    const min = Math.round((Date.now() - t.desde) / 60e3); if (min < 30) return;
+    if (t.avisoEm && Date.now() - t.avisoEm < 2 * 3600e3) return;
+    t.avisoEm = Date.now(); salvarEstado();
+    const tempo = min < 120 ? min + ' min' : Math.floor(min / 60) + 'h' + String(min % 60).padStart(2, '0');
+    Promise.resolve(enviarTexto(DONO + '@s.whatsapp.net', '⚠️ O modo teste do WhatsApp está ligado há ' + tempo + ': a Bia só responde o teu número, cliente novo fica sem resposta e o follow-up não sai. Se o teste acabou, desliga no CRM (botão "Modo teste LIGADO — sair").', 'aviso')).catch(() => { });
+    log('modo teste: avisei o Djhonata (ligado há', min, 'min)');
+  } catch (e) { }
+}, 5 * 60e3);
 // 02/12/2026 (Djhonata, caso Denis; pedido repetido muitas vezes): nada de devolver ao cliente o que ele acabou de dizer
 // ("Show, Denis! Então você quer comprar em Joinville e vem em janeiro para pesquisar."). Ninguém fala assim: vai direto ao que interessa.
 // Sai a frase de eco (as duas primeiras de cada parágrafo); confirmação de dia e hora fica.
@@ -6906,7 +6921,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           if (b.on) {
             let nums = []; try { nums = (JSON.parse(b.texto || '{}').numeros) || []; } catch (e) { }
             if (!nums.length) nums = [DONO];
-            estado.teste = { ativo: true, numeros: nums.map(n => String(n).replace(/\D/g, '')) }; salvarEstado();
+            estado.teste = { ativo: true, numeros: nums.map(n => String(n).replace(/\D/g, '')), desde: Date.now() }; salvarEstado();
             try { await resolverTelefones(estado.teste.numeros); } catch (e) { }
             log('MODO TESTE ligado para', estado.teste.numeros.join(', '));
             limparTeste(estado.teste.numeros);
