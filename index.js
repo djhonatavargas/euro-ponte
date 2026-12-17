@@ -2993,34 +2993,39 @@ function capSabidoTxt(ref) {   // o que um captador já respondeu sobre este im�
 }
 function capPublico(it) { return it ? { id: it.id, tipo: it.tipo || 'pergunta', quando: it.quando, reagiuEm: it.reagiuEm ? new Date(it.reagiuEm).toISOString() : undefined, ref: it.ref, imovel: it.imovel, captador: it.capNome, cod: it.cod, perguntas: it.perguntas, clientes: it.clientes, pend: it.pend, enviadaEm: new Date(it.em).toISOString(), status: it.status, respostas: (it.respostas || []).map(r => ({ em: new Date(r.em).toISOString(), texto: r.texto })), resposta: it.resposta || '', fechadaEm: it.fechadaEm ? new Date(it.fechadaEm).toISOString() : '' } : null; }
 // 17/12/2026 (Djhonata, portão do Raiser I: "tu não consegue ver na imagem?"; e "um dado técnico que pode ser encontrado na planta"): antes de perguntar ao captador, a IA confere se as fotos e a planta do imóvel já respondem
-async function capConfereMidia(E, ref, pasta, perguntas, agora) {
+async function capConfereMidia(E, ref, pasta, perguntas, agora) {   // devolve { respondidas: [{pergunta, resposta}], faltam: [pergunta] }, { rodando: true } ou null (não deu para conferir: pergunta tudo)
   const chave = ref + '|' + perguntas.map(x => semAcento(x)).join('|');
   E.conferidas = E.conferidas || {};
   const c = E.conferidas[chave];
-  if (c && c.em && agora - c.em < 864e5) return c.resposta || null;
+  if (c && c.em && agora - c.em < 864e5 && 'r' in c) return c.r || null;
   if (c && c.rodando && agora - c.rodando < 180e3) return { rodando: true };
   E.conferidas[chave] = { rodando: agora };
-  let resposta = null;
+  let res = null;
   try {
     const blocos = [];
     for (const it of fotosDaFichaLista(pasta).slice(0, 4)) { try { const im = await fotoParaIA(it); blocos.push({ type: 'image', source: { type: 'base64', media_type: im.media_type, data: im.data } }); } catch (e) { } }
     let pl = null; try { pl = await verPlanta(pasta, {}); } catch (e) { }
     if (pl && typeof pl === 'object') blocos.push(...conteudoFerr(pl).slice(1));
     if (blocos.length) {
-      const sis = 'Você confere, para um corretor de imóveis de Joinville, se as fotos e a planta (projeto) de um imóvel já respondem com clareza as perguntas de um cliente, para não incomodar o corretor que captou o imóvel. Fotos mostram o que se vê: portão, garagem coberta, muro, pátio, varanda, piso, fachada. A planta mostra cômodos, área de cada cômodo, medidas escritas e a disposição; a planta costuma ter o conjunto todo (várias casas). Só conta o que se vê sem dúvida; medida só a que está escrita. NÃO se vê: acabamento escolhido, valor, condomínio, documento, prazo, condição de pagamento, o que a construtora aceita, decisão do dono. Responda só com JSON numa linha: {"responde": true ou false, "resposta": "a resposta em português, curta, dizendo se veio da foto ou da planta"}.';
-      const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, signal: AbortSignal.timeout(60000), body: jsonLimpo({ model: modeloIA(), max_tokens: 600, system: sis, messages: [{ role: 'user', content: blocos.concat([{ type: 'text', text: 'Imóvel: ' + pasta + '\nPerguntas do cliente:\n- ' + perguntas.join('\n- ') }]) }] }) });
+      const sis = 'Você confere, para um corretor de imóveis de Joinville, se as fotos e a planta (projeto) de um imóvel já respondem com clareza as perguntas de um cliente, para não incomodar o corretor que captou o imóvel. Fotos mostram o que se vê: portão, garagem coberta, muro, pátio, varanda, piso, fachada. A planta mostra cômodos, área de cada cômodo, medidas escritas e a disposição (onde fica cada cômodo); a planta costuma ter o conjunto todo (várias casas). Responda cada pergunta só se a foto ou a planta mostrar sem dúvida; medida só a que está escrita. NÃO se vê: acabamento escolhido, valor, condomínio, documento, prazo, condição de pagamento, o que a construtora aceita, decisão do dono. Responda só com JSON numa linha: {"respostas": [{"i": número da pergunta, "resposta": "resposta curta em português, dizendo se veio da foto ou da planta" ou null}]}.';
+      const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, signal: AbortSignal.timeout(60000), body: jsonLimpo({ model: modeloIA(), max_tokens: 800, system: sis, messages: [{ role: 'user', content: blocos.concat([{ type: 'text', text: 'Imóvel: ' + pasta + '\nPerguntas do cliente:\n' + perguntas.map((q, k) => (k + 1) + '. ' + q).join('\n') }]) }] }) });
       if (r.ok) {
         const j = await r.json(); if (j.usage) registrarUso(j.usage, j.model || modeloIA());
         const t = (j.content || []).filter(b => b.type === 'text').map(b => b.text).join(''), m = /\{[^]*\}/.exec(t);
         let o = null; try { o = m ? JSON.parse(m[0]) : null; } catch (e) { }
-        if (o && o.responde === true && String(o.resposta || '').trim().length >= 3) resposta = String(o.resposta).trim().slice(0, 400);
+        if (o && Array.isArray(o.respostas)) {
+          const respondidas = [], faltam = [];
+          perguntas.forEach((q, k) => { const a = o.respostas.find(x => x && Number(x.i) === k + 1); const txt = a && a.resposta ? String(a.resposta).trim().slice(0, 300) : ''; if (txt.length >= 3) respondidas.push({ pergunta: q, resposta: txt }); else faltam.push(q); });
+          res = { respondidas, faltam };
+          log('captador: foto/planta conferidas', 'ref ' + ref, respondidas.length + ' de ' + perguntas.length + ' respondidas', respondidas.map(x => x.resposta).join(' | ').slice(0, 300));
+        } else log('captador: conferência de foto e planta sem resposta legível', 'ref ' + ref, t.slice(0, 200));
       } else log('captador: conferência de foto e planta falhou', r.status);
-    }
+    } else log('captador: sem foto nem planta para conferir', 'ref ' + ref);
   } catch (e) { log('captador: conferência de foto e planta falhou', e.message); }
-  E.conferidas[chave] = { em: agora, resposta };
+  E.conferidas[chave] = { em: agora, r: res };
   { const ks = Object.keys(E.conferidas); if (ks.length > 200) for (const k of ks.sort((a, b) => (E.conferidas[a].em || 0) - (E.conferidas[b].em || 0)).slice(0, ks.length - 200)) delete E.conferidas[k]; }
   salvarEstado();
-  return resposta;
+  return res;
 }
 async function capPerguntar(p, agora) {   // devolve { http, corpo }
   p = p || {}; agora = agora || Date.now();
@@ -3053,19 +3058,23 @@ async function capPerguntar(p, agora) {   // devolve { http, corpo }
     const recente = doCap.find(it => it.tipo !== 'visita' && it.ref === ref && it.status !== 'anulada' && agora - it.em < CAP_MESMO_IMOVEL_DIAS * 864e5);
     if (recente) return nao('este captador já recebeu pergunta sobre este imóvel há menos de ' + CAP_MESMO_IMOVEL_DIAS + ' dias', { id: recente.id, sabido: sab });
   }
-  const genero = visita ? (p.genero === 'f' || p.genero === 'm' ? p.genero : capGenero(cli0.nome)) : '';
-  const texto = visita ? capTextoVisita(nomeIm, ref, q, genero) : capTexto(nomeIm, ref, perguntas);
-  if (!visita && !p.forcar) {   // 17/12/2026: o que a foto ou a planta já mostra não vai ao captador
+  let jaRespondidas = [];
+  if (!visita && !p.forcar) {   // 17/12/2026: o que a foto ou a planta já mostra não vai ao captador; vai só o que falta
     const viu = await capConfereMidia(E, ref, pasta, perguntas, agora);
     if (viu && viu.rodando) return nao('conferindo as fotos e a planta deste imóvel antes de perguntar: chame de novo daqui a 1 minuto');
-    if (viu) {
-      const L = (E.sabido[ref] = E.sabido[ref] || []), perg = perguntas.join(' ');
-      if (!L.some(x => x.pergunta === perg)) { L.push({ pergunta: perg, resposta: viu, em: agora, captador: 'foto/planta (servidor)' }); if (L.length > 20) L.splice(0, L.length - 20); salvarEstado(); }
-      log('captador: não perguntei, a foto ou a planta já responde', 'ref ' + ref);
-      return nao('não perguntei ao captador: a foto ou a planta do imóvel já responde', { resposta: viu, sabido: (E.sabido[ref] || []).slice(-8), dica: 'responda o cliente com isso (releia a conversa antes); se mesmo assim precisar do captador, chame de novo com "forcar": true' });
+    if (viu && viu.respondidas && viu.respondidas.length) {
+      jaRespondidas = viu.respondidas;
+      const L = (E.sabido[ref] = E.sabido[ref] || []);
+      for (const x of viu.respondidas) if (!L.some(y => y.pergunta === x.pergunta)) L.push({ pergunta: x.pergunta, resposta: x.resposta, em: agora, captador: 'foto/planta (servidor)' });
+      if (L.length > 20) L.splice(0, L.length - 20); salvarEstado();
+      if (!viu.faltam.length) { log('captador: não perguntei, a foto ou a planta já responde', 'ref ' + ref); return nao('não perguntei ao captador: a foto ou a planta do imóvel já responde', { respondidas: viu.respondidas, sabido: (E.sabido[ref] || []).slice(-8), dica: 'responda o cliente com isso (releia a conversa antes); se mesmo assim precisar do captador, chame de novo com "forcar": true' }); }
+      perguntas.splice(0, perguntas.length, ...viu.faltam);
     }
   }
-  if (p.simular) return { http: 200, corpo: { ok: true, simulado: true, texto, para: { nome: cap.nome, final: tel.slice(-4), origem: cap.origem || 'loft' }, imovel: nomeIm, horario: capHorario(agora), sabido: sab } };
+  const genero = visita ? (p.genero === 'f' || p.genero === 'm' ? p.genero : capGenero(cli0.nome)) : '';
+  const texto = visita ? capTextoVisita(nomeIm, ref, q, genero) : capTexto(nomeIm, ref, perguntas);
+  const dicaJa = jaRespondidas.length ? 'o que está em jaRespondidas a foto ou a planta já mostra: responda o cliente com isso (releia a conversa antes); ao captador vai só o resto' : undefined;
+  if (p.simular) return { http: 200, corpo: { ok: true, simulado: true, jaRespondidas: jaRespondidas.length ? jaRespondidas : undefined, dica: dicaJa, texto, para: { nome: cap.nome, final: tel.slice(-4), origem: cap.origem || 'loft' }, imovel: nomeIm, horario: capHorario(agora), sabido: sab } };
   if (!capHorario(agora)) return nao('fora do horário: pergunta a captador só de segunda a sexta das 9h às 18h e sábado das 9h às 12h', { sabido: sab });
   const hoje = capDiaSP(agora);
   if (visita) { if (doCap.filter(it => it.tipo === 'visita' && capDiaSP(it.em) === hoje).length >= CAP_VISITA_DIA_POR_CAPTADOR) return nao('limite do dia de pedidos de visita a este captador (' + CAP_VISITA_DIA_POR_CAPTADOR + ')'); }
@@ -3089,7 +3098,7 @@ async function capPerguntar(p, agora) {   // devolve { http, corpo }
   { const ks = Object.keys(E.itens); if (ks.length > 300) for (const k of ks.sort((a, b) => (E.itens[a].em || 0) - (E.itens[b].em || 0)).slice(0, ks.length - 300)) delete E.itens[k]; }
   try { anotar(jc, 'assistant', `(Djhonata escreveu) ${texto}`); } catch (e) { }
   salvarEstado(); log(visita ? 'pedido de visita ao captador enviado:' : 'pergunta ao captador enviada:', cap.nome, 'ref ' + ref + ',', visita ? q.data + ' ' + q.hora : perguntas.length + ' pergunta(s)');
-  return { http: 200, corpo: { ok: true, id, texto, para: { nome: cap.nome, final: tel.slice(-4), origem: cap.origem || 'loft' }, imovel: nomeIm } };
+  return { http: 200, corpo: { ok: true, id, texto, jaRespondidas: jaRespondidas.length ? jaRespondidas : undefined, dica: dicaJa, para: { nome: cap.nome, final: tel.slice(-4), origem: cap.origem || 'loft' }, imovel: nomeIm } };
 }
 async function capReagir(p, agora) {   // 17/12/2026 (Djhonata): o captador confirmou a visita: "dá um joinha ali, só para saber que identificou"
   p = p || {}; agora = agora || Date.now(); const E = capEstado(), it = E.itens[String(p.id || '')];
