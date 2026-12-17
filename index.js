@@ -1038,7 +1038,7 @@ async function executar(nome, entrada, ctx) {
         if (cliS && !/\d\s*(?:mil\b|k\b|reais)|r\$\s*\d|\d{1,3}\.\d{3}|\b\d{4,}\b|\b(?:dez|quinze|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|duzentos|trezentos)\b|\bmil\b|n[ãa]o tenho|tenho nada|nada guardado|sem entrada|zero|m[ií]nimo|pra come[cç]ar|fgts|carro|moto/i.test(cliS)) { entrada = Object.assign({}, entrada); delete entrada.sinal; log('simulação: sinal que o cliente não disse, tirado', ctx.telefone || ctx.jid); } } } catch (e) { }
       const r = simularFluxo(entrada);
       if (r.erro) return r.erro;
-      try { if (!ctx.dono && ctx.jid && r.pasta) { estado.sim = estado.sim || {}; const mu = estado.sim[ctx.jid] || (estado.sim[ctx.jid] = { blocos: {} }); mu.ult = r.pasta; mu.ultEm = Date.now(); mu.em = Date.now(); } } catch (e) { }   // 10/12/2026 (Igor, programador): imóvel da conversa
+      try { if (!ctx.dono && ctx.jid && r.pasta) { estado.sim = estado.sim || {}; const mu = estado.sim[ctx.jid] || (estado.sim[ctx.jid] = { blocos: {} }); mu.ult = r.pasta; mu.ultEm = Date.now(); mu.em = Date.now(); if (r.financ > 0) { mu.financ = r.financ; mu.financEm = Date.now(); } } } catch (e) { }   // 10/12/2026 (Igor, programador): imóvel da conversa. 17/12/2026 (Igor, programador): guarda o financiado, para conferir a parcela da Caixa que a Bia disser
       // 26/11/2026 (Djhonata, teste com clientes simulados): a conta só sai depois que o cliente viu o imóvel nesta conversa (uma trava por imóvel)
       try { if (!ctx.dono && r.pasta && !(ctx.ofertas && ctx.ofertas[r.pasta]) && !lerEsp(ctx.jid).some(m => m.oferta === r.pasta) && !jaFalamosDoImovel(ctx, r.pasta)) { ctx.travaSim = ctx.travaSim || {}; if (!ctx.travaSim[r.pasta]) { ctx.travaSim[r.pasta] = 1; return 'NÃO MANDE A CONTA AINDA (regra do Djhonata, 26/11/2026): o cliente ainda não viu este imóvel nesta conversa. Primeiro mande a oferta dele (ler_ficha e enviar_arquivo com o vídeo e a descrição) e, se ainda não sabe, pergunte numa pergunta só o bairro que ele quer ou por que quer mudar. A conta vem depois que ele mostrar interesse.'; } } } catch (e) { }
       // 27/11/2026 (Djhonata, teste com clientes simulados): parcela da Caixa acima de 30% da renda = não manda o bloco; oferece o imóvel que cabe (uma trava por imóvel)
@@ -1311,6 +1311,7 @@ async function executar(nome, entrada, ctx) {
       if (!/^ok/i.test(resp)) return `Esse horário acabou de ser ocupado. ${livres.filter(x => x !== h).length ? `Ainda livres em ${diaTxt(data)}: ${livres.filter(x => x !== h).map(hh).join(', ')}.` : `Próximos livres: ${proximos(data, 3)}.`} Ofereça esses ao cliente.` + segue;
       const trocou = !!minha && minha !== pedida;
       guardarVisita(ctx.jid, data, hh(h), 'assistente', local);
+      if (estado.visitasDesmarcadas && ctx.jid) delete estado.visitasDesmarcadas[ctx.jid];   // 17/12/2026 (Igor, programador): marcou de novo: o CRM volta a valer
       if (!local) ctx.fotoEscritorio = true;   // 24/11/2026: visita marcada no escritório leva a foto da fachada
       try { fs.appendFileSync(path.join(DADOS, 'eventos-crm.jsonl'), JSON.stringify(Object.assign({ rid: 'ag' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: new Date().toISOString(), telefone: ctx.telefone ? formatoBR(ctx.telefone) : '', nome: ctx.nome || '', novoStatus: 'visita_marcada', data, hora: hh(h), agendaValer: pedida, resultado: trocou ? `Visita REMARCADA pela assistente: de ${minhaTxt} para ${diaTxt(data)} às ${hh(h)} (vale só a nova)` + noImovel : `Visita marcada pela assistente na agenda: ${diaTxt(data)} às ${hh(h)}` + noImovel }, entrada.nome ? { nomeReal: nomeCli } : {})) + '\n'); } catch (e) { }
       if (ctx.jid) aplicarEtiquetaStatus(ctx.jid, 'visita_marcada').catch(() => { });
@@ -1335,7 +1336,10 @@ async function executar(nome, entrada, ctx) {
         if (ctx.crmReg.j.has(kJ) || (ctx.crmReg.n[stF] || 0) >= 2) { log('registrar_crm repetido na mesma resposta: ignorado', ctx.telefone || ctx.jid, stF); return 'Já registrado nesta resposta. Não chame registrar_crm de novo; se ainda não respondeu ao cliente, escreva a mensagem agora.'; }
         ctx.crmReg.j.add(kJ); ctx.crmReg.n[stF] = (ctx.crmReg.n[stF] || 0) + 1; }
       const st = String(entrada.novoStatus || '').toLowerCase();
-      if (st === 'visita_marcada' && entrada.data) guardarVisita(ctx.jid, String(entrada.data), String(entrada.hora || ''), 'assistente');
+      if (st === 'visita_marcada' && entrada.data) { guardarVisita(ctx.jid, String(entrada.data), String(entrada.hora || ''), 'assistente'); if (estado.visitasDesmarcadas && ctx.jid) delete estado.visitasDesmarcadas[ctx.jid]; }   // 17/12/2026 (Igor, programador): marcou de novo: o CRM volta a valer
+      // 17/12/2026 (Igor, programador): caso Susana 17/12: a Bia desmarcou às 09:00, mas o card do CRM seguiu com a data (19/12 14h) e às 09:40 o mapa do CRM guardou a visita de novo para os lembretes.
+      // Guarda o horário que a assistente desmarcou: o CRM só volta a ligar lembrete dessa conversa se mandar OUTRO horário (ou se a visita for marcada de novo pela agenda).
+      if (['remarcar', 'sem_interesse', 'sem_perfil', 'pausado', 'desistiu', 'negociacao'].includes(st) && ctx.jid && estado.visitas && estado.visitas[ctx.jid] && !(estado.teste && estado.teste.ativo)) { estado.visitasDesmarcadas = estado.visitasDesmarcadas || {}; estado.visitasDesmarcadas[ctx.jid] = { q: estado.visitas[ctx.jid].q, em: Date.now() }; }
       if (['remarcar', 'sem_interesse', 'sem_perfil', 'pausado', 'desistiu', 'negociacao'].includes(st)) cancelarVisita(ctx.jid, st);
       if (st === 'sem_perfil') { estado.pausas[ctx.jid] = Date.now() + 100 * 365 * 864e5;   // 03/12/2026 (Djhonata): sem perfil fica travado para sempre, não volta
       ctx.autoTrava = true; salvarEstado(); log('sem perfil: assistente travada nesta conversa', ctx.telefone || ctx.jid); }   // 23/11/2026 (Djhonata): sem perfil fica travado na hora
@@ -2523,7 +2527,21 @@ function corrigeFalaFixa(f, t, teste) {
     n2++; return a + { seu: 'teu', sua: 'tua', seus: 'teus', suas: 'tuas' }[w] + sp;
   });
   y = y.replace(/(^|[.!?]\s+|\n|\[\[tts:\s*)(Seu|Sua|Seus|Suas)(\s+)(?=\p{Ll})/gu, (m, a, w, sp) => { n2++; return a + { Seu: 'Teu', Sua: 'Tua', Seus: 'Teus', Suas: 'Tuas' }[w] + sp; });
-  if ((n1 || n2) && !teste) log('travas fixas: ' + (n1 ? 'amanhã/dia corrigido ' : '') + (n2 ? 'seu/sua -> teu/tua ' + n2 : ''), (f && (f.telefone || f.jid)) || '');
+  // 17/12/2026 (Igor, programador): (3) parcela da Caixa dita de cabeça (caso Paulo Fernandes 17/12: financiado R$ 356.800, tabela R$ 2.320, a Bia disse "em torno de R$ 2.020" e sem o teto/MCMV).
+  // Com o financiado da última simulação desta conversa (até 3 dias), o número vira o da tabela (R$ 6,50 a cada R$ 1.000) e, se faltou, entra a frase do teto e do Minha Casa Minha Vida (regra PARCELA DA CAIXA, 03/12/2026).
+  let n3 = 0, n4 = 0;
+  try { const sm = f && f.jid && (estado.sim || {})[f.jid];
+    if (sm && sm.financ > 0 && Date.now() - (sm.financEm || 0) < 3 * 864e5) {
+      const esp = parcelaEstimada(sm.financ), espTxt = 'R$ ' + esp.toLocaleString('pt-BR');
+      const RE_PC = /(parcela\s+(?:da\s+caixa|do\s+financiamento|do\s+banco)[^.!?\n\]]{0,60}?R\$\s*)(\d{1,3}(?:\.\d{3})+|\d{3,5})(?:,\d{2})?/gi;
+      let achou = false;
+      y = y.replace(RE_PC, (m, pre, num) => { achou = true; const v = Number(String(num).replace(/\./g, '')); if (!v || Math.abs(v - esp) <= Math.max(30, esp * 0.03)) return m; n3++; return pre + espTxt.replace(/^R\$\s*/, ''); });
+      if (achou && !/\bteto\b|minha casa minha vida|mcmv/i.test(y)) {
+        const fr = ' Esse valor é o teto: com renda até uns R$ 8 mil, o Minha Casa Minha Vida pode dar juros menores e baixar essa parcela, e o número certo sai na simulação da Caixa no escritório.';
+        const k = y.search(/parcela\s+(?:da\s+caixa|do\s+financiamento|do\s+banco)/i), fim = k < 0 ? -1 : y.slice(k).search(/[.!?](?=\s|$|\])/);
+        if (fim >= 0) { const pos = k + fim + 1; y = y.slice(0, pos) + fr + y.slice(pos); n4++; }
+      } } } catch (e) { }
+  if ((n1 || n2 || n3 || n4) && !teste) log('travas fixas: ' + (n1 ? 'amanhã/dia corrigido ' : '') + (n2 ? 'seu/sua -> teu/tua ' + n2 + ' ' : '') + (n3 ? 'parcela da Caixa pela tabela ' : '') + (n4 ? 'teto/MCMV acrescentado' : ''), (f && (f.telefone || f.jid)) || '');
   return y;
 }
 // 10/12/2026 (Igor, programador): imóvel pronto ou com entrega em até 3 meses é tratado como pronto (regra de 03/12/2026): sai a frase de obra/parcela até a entrega
@@ -4108,8 +4126,13 @@ function atualizarVisitasCrm(mapa) {   // o CRM manda {telefone8: 'AAAA-MM-DD HH
     const t8 = String(t).replace(/\D/g, '').slice(-8); if (t8.length !== 8) continue;
     const jid = jidPorTel8(t8); if (!jid) continue;   // sem conversa neste WhatsApp: sem lembrete (não puxa conversa nova)
     const [data, hora] = String(q || '').split(/[T ]/);
+    // 17/12/2026 (Igor, programador): horário que a assistente desmarcou não volta pelo mapa do CRM (o card ainda guarda a data antiga); outro horário vale normal
+    { const dm = (estado.visitasDesmarcadas || {})[jid], hq = /^(\d{1,2}):(\d{2})/.exec(hora || ''), qq = data + (hq ? 'T' + hq[1].padStart(2, '0') + ':' + hq[2] : '');
+      if (dm && dm.q === qq) { if (!dm.logado) { dm.logado = 1; log('lembretes: visita desmarcada pela assistente, o CRM ainda manda a data antiga; ignorada', jid, qq); } continue; }
+      if (dm) delete estado.visitasDesmarcadas[jid]; }
     guardarVisita(jid, data, hora, 'crm'); vistos.add(jid);
   }
+  for (const [j, dm] of Object.entries(estado.visitasDesmarcadas || {})) if (!dm || Date.now() - (dm.em || 0) > 30 * 864e5) delete estado.visitasDesmarcadas[j];   // 17/12/2026 (Igor, programador)
   for (const [jid, v] of Object.entries(estado.visitas)) {
     if (vistos.has(jid)) continue;
     const t8 = tel8Chat(jid), st = t8 ? (estado.crmStatus || {})[t8] : '';
