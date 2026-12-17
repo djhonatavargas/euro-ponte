@@ -4529,6 +4529,21 @@ function fuPublico(x, prev) {
   const u = fuUltima(x);
   return { cliEm: fuCliEm(x), cliTexto: fuCliTexto(x), ultimaEm: u.em, ultimaAutor: u.autor, ultimaTexto: u.texto, velho: !!(u.em && u.em > (x.geradoEm || x.criadoEm || 0) + 1000 && u.autor !== 'followup'), tel8: x.tel8, tel: x.tel, id: x.id, nome: x.nome, status: x.status, decisao: x.decisao || '', motivo: x.motivo || '', analise: x.analise || '', mensagem: x.mensagem || '', prioridade: x.prioridade || 0, imovel: x.imovel || '', criadoEm: x.criadoEm, geradoEm: x.geradoEm || 0, aprovadoEm: x.aprovadoEm || 0, enviadoEm: x.enviadoEm || 0, respondeuEm: x.respondeuEm || 0, erro: x.erro || '', jid: x.jid || '', previsao: (prev && prev[x.tel8]) || 0 };
 }
+// 17/12/2026 (teste geral do CRM, caso Susana): a baixa dos eventos (eventosOk) guardava só os 2000 últimos ids. Passou disso, a baixa dos mais
+// antigos sumia e eles voltavam a ser entregues ao CRM, que aplicava de novo: anotação repetida (8.383 linhas em 825 cards) e card voltando para
+// a etapa velha (Susana desmarcou a visita e o card voltou para Visita marcada; perdidos de novembro voltaram para Atendimento online).
+// Agora: só vai ao CRM evento dos últimos 21 dias e depois do corte (tudo antes de 16/12 16h UTC já tinha sido entregue, várias vezes),
+// e a baixa fica guardada pela idade do evento (30 dias, a hora está no próprio id), não pela quantidade.
+const EV_CORTE = Date.parse('2026-12-16T16:00:00Z'), EV_JANELA = 21 * 864e5, EV_BAIXA_DIAS = 30;
+function evMsDoRid(r) { const t = parseInt(String(r || '').slice(2, 10), 36); return t > 1.7e12 && t < 4e12 ? t : 0; }
+function eventosPendentes(linhas) {
+  const ok = new Set(estado.eventosOk || []), lim = Math.max(EV_CORTE, Date.now() - EV_JANELA);
+  return linhas.filter(e => e.rid && !ok.has(e.rid) && (Date.parse(e.ts || '') || evMsDoRid(e.rid)) >= lim).slice(-100);
+}
+function eventosBaixa(ids) {
+  const lim = Date.now() - EV_BAIXA_DIAS * 864e5;
+  estado.eventosOk = [...new Set([...(estado.eventosOk || []), ...ids])].filter(r => { const t = evMsDoRid(r); return !t || t >= lim; }).slice(-20000);
+}
 function fuEvento(x, novoStatus, resultado) {   // vai para o CRM pelo mesmo caminho dos eventos da assistente
   try { fs.appendFileSync(path.join(DADOS, 'eventos-crm.jsonl'), JSON.stringify({ rid: 'fu' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: new Date().toISOString(), telefone: formatoBR(fuNumero(x.tel)), nome: x.nome || '', novoStatus, resultado }) + '\n'); } catch (e) { }
 }
@@ -6815,8 +6830,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
         }
         else if (ac === 'pulso') {   // 24/11/2026 (Djhonata, economia no Make): eventos + quem escreveu por último + sem resposta + mapa do follow-up + últimas mensagens numa chamada só
           let linhas = []; try { linhas = fs.readFileSync(path.join(DADOS, 'eventos-crm.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch (e) { return null; } }).filter(Boolean); } catch (e) { }
-          const okEv = new Set(estado.eventosOk || []);
-          const pend = linhas.filter(e => e.rid && !okEv.has(e.rid)).slice(-100);
+          const pend = eventosPendentes(linhas);   // 17/12/2026: janela de 21 dias e corte (ver eventosPendentes)
           const ult = {}, ag = {}, ultimas = {}, nossa = {};
           for (const jid of Object.keys(chats)) {
             const c = chats[jid]; const t = (c.telefone || '').replace(/\D/g, '').slice(-8);
@@ -6831,15 +6845,22 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
         }
         else if (ac === 'eventos') {
           let linhas = []; try { linhas = fs.readFileSync(path.join(DADOS, 'eventos-crm.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch (e) { return null; } }).filter(Boolean); } catch (e) { }
-          const ok = new Set(estado.eventosOk || []);
-          const pend = linhas.filter(e => e.rid && !ok.has(e.rid)).slice(-100);
+          const pend = eventosPendentes(linhas);   // 17/12/2026: janela de 21 dias e corte (ver eventosPendentes)
           const ult = {}; for (const jid of Object.keys(chats)) { const c = chats[jid]; const t = (c.telefone || '').replace(/\D/g, '').slice(-8); const u = ultCli(jid); if (t.length === 8 && u) ult[t] = Math.max(ult[t] || 0, u); }
           const ag = {}; for (const jid of Object.keys(chats)) { const c = chats[jid]; const t = (c.telefone || '').replace(/\D/g, '').slice(-8); if (t.length !== 8 || c.ultAutor !== 'cliente' || Date.now() - (c.ult || 0) >= 30 * 864e5) continue; const ut = semAcento(c.ultTexto || '').trim(); if (ut && !RE_RESPOSTA_AUTO.test(ut) && !RE_SO_OK.test(ut) && !RE_LEVE.test(ut)) ag[t] = c.ult; }   // 24/11/2026: escreveu por último e está sem resposta (mensagem vazia de empresa, resposta automática e só "ok" ou "obrigado" não contam)
           return json(res, { eventos: pend, ultimaMsgCliente: ult, aguardando: ag });
         }
+        else if (ac === 'eventos_hist') {   // 17/12/2026: só leitura. Eventos dos últimos N dias (padrão 45), compactos: tipo, hora, final do telefone e status
+          let p = {}; try { p = JSON.parse(b.texto || '{}') || {}; } catch (e) { }
+          const lim = Date.now() - Math.min(90, Math.max(1, Number(p.dias) || 45)) * 864e5;
+          let linhas = []; try { linhas = fs.readFileSync(path.join(DADOS, 'eventos-crm.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch (e) { return null; } }).filter(Boolean); } catch (e) { }
+          const ok = new Set(estado.eventosOk || []);
+          const out = linhas.filter(e => (Date.parse(e.ts || '') || 0) >= lim).map(e => ({ r: String(e.rid || '').slice(0, 2), ts: e.ts, t8: String(e.telefone || '').replace(/\D/g, '').slice(-8), s: e.novoStatus || '', c: e.soCriar ? 1 : 0, ok: ok.has(e.rid) ? 1 : 0 }));
+          return json(res, { total: linhas.length, baixas: (estado.eventosOk || []).length, eventos: out });
+        }
         else if (ac === 'eventos_ok') {
           let ids = []; try { ids = JSON.parse(b.texto || '[]'); } catch (e) { }
-          estado.eventosOk = [...new Set([...(estado.eventosOk || []), ...ids])].slice(-2000); salvarEstado();
+          eventosBaixa(ids); salvarEstado();   // 17/12/2026: guarda pela idade (30 dias), não só os 2000 últimos
           return json(res, { ok: true });
         }
         else if (ac === 'grupos') {   // 13/12/2026: grupos do WhatsApp. Sem texto: lista os grupos. {"id": "<grupo>"}: participantes. on = true com {"familia": ["<id>", ...]}: define os grupos da família
