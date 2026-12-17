@@ -994,18 +994,36 @@ function conteudoFerr(r) {   // 17/12/2026: ferramenta pode devolver imagens (ve
   return String(r).slice(0, 20000);
 }
 function txtFerr(r) { return r && typeof r === 'object' && Array.isArray(r.imagens) ? String(r.texto || '') + ' [' + r.imagens.length + ' foto(s)]' : String(r); }
+function fotosDaFichaLista(pasta) {   // 17/12/2026: as fotos na ordem da ficha (caminho no catálogo ou link do Loft); sem lista, as fotos da pasta
+  const out = [];
+  try { const m = /^- Fotos[^\n]*\n((?:[ \t]+- .+\n?)+)/m.exec(lerTexto(path.join(pasta, 'ficha.md')));
+    if (m) for (const l of m[1].split('\n').map(x => x.replace(/^[ \t]+- /, '').trim()).filter(Boolean)) out.push(/^https?:/i.test(l) ? l : l.replace(/\\/g, '/').replace(/^[a-z]:\/users\/public\/catalogo\//i, '')); } catch (e) { }
+  if (!out.length) { try { for (const f of fs.readdirSync(path.join(CATALOGO, pasta)).filter(a => EXT_IMG.test(a)).sort((x, y) => x.localeCompare(y, 'pt', { numeric: true }))) out.push(pasta + '/' + f); } catch (e) { } }
+  return out;
+}
+function tipoImg(b) { if (!b || b.length < 12) return ''; if (b[0] === 0xFF && b[1] === 0xD8) return 'image/jpeg'; if (b[0] === 0x89 && b[1] === 0x50) return 'image/png'; if (b.slice(0, 4).toString() === 'RIFF' && b.slice(8, 12).toString() === 'WEBP') return 'image/webp'; return ''; }
+async function fotoParaIA(item) {   // bytes da foto (local ou link), reduzida se for grande demais para a IA
+  let buf;
+  if (/^https?:/i.test(item)) { const ac = new AbortController(), t = setTimeout(() => ac.abort(), 15000); try { const r = await fetch(item, { signal: ac.signal }); if (!r.ok) throw new Error('http ' + r.status); buf = Buffer.from(await r.arrayBuffer()); } finally { clearTimeout(t); } }
+  else buf = fs.readFileSync(path.isAbsolute(item) ? item : path.join(CATALOGO, item));
+  let tipo = tipoImg(buf);
+  if (!tipo || buf.length > 3.5e6) {   // grande ou de outro tipo: reduz com o ffmpeg por arquivo temporário
+    const tmp = path.join(require('os').tmpdir(), 'verfoto-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7));
+    fs.writeFileSync(tmp, buf);
+    try { buf = await ffmpegBuf(['-v', 'error', '-i', tmp, '-vf', "scale='min(1280,iw)':-2", '-q:v', '5', '-frames:v', '1', '-f', 'mjpeg', 'pipe:1'], 60000); tipo = 'image/jpeg'; } finally { try { fs.unlinkSync(tmp); } catch (e) { } }
+  }
+  if (!tipo || !buf || buf.length < 500) throw new Error('não é imagem');
+  return { media_type: tipo, data: buf.toString('base64') };
+}
 async function verFotos(entrada) {   // 17/12/2026 (Djhonata, portão do Raiser I: "tu não consegue ver na imagem? dá pra ver que é um portão só"): a assistente olha a foto antes de dizer "vou confirmar" ou perguntar ao captador
   { const cand = pastasPorTexto((entrada || {}).busca || ''); if (cand.length > 1) return ambiguoTxt(entrada.busca, cand); }
   const p = acharPasta((entrada || {}).busca || ''); if (!p) return parecidasTxt((entrada || {}).busca) + 'Imóvel não encontrado no catálogo.';
-  const dir = path.join(CATALOGO, p), f1 = path.basename(String((midiaDaOferta(p) || {}).foto1 || ''));
-  let arqs = fs.readdirSync(dir).filter(f => EXT_IMG.test(f)).sort((a, b) => a.localeCompare(b, 'pt', { numeric: true }));
-  if (f1 && arqs.includes(f1)) arqs = [f1].concat(arqs.filter(f => f !== f1));
-  arqs = arqs.slice(0, String((entrada || {}).quais || '') === 'todas' ? 6 : 1);
+  const lista = fotosDaFichaLista(p).slice(0, String((entrada || {}).quais || '') === 'todas' ? 6 : 1);
   const imagens = [];
-  for (const f of arqs) { try { const buf = await ffmpegBuf(['-v', 'error', '-i', path.join(dir, f), '-vf', "scale='min(1024,iw)':-2", '-q:v', '5', '-frames:v', '1', '-f', 'mjpeg', 'pipe:1'], 60000); if (buf && buf.length > 500) imagens.push({ media_type: 'image/jpeg', data: buf.toString('base64'), nome: f }); } catch (e) { log('ver_fotos', p, f, e.message); } }
-  if (!imagens.length) return 'Não consegui abrir as fotos deste imóvel. Diga ao cliente que vai confirmar.';
+  for (const [i, it] of lista.entries()) { try { const im = await fotoParaIA(it); imagens.push(Object.assign(im, { nome: 'foto ' + (i + 1) })); } catch (e) { log('ver_fotos', p, 'foto ' + (i + 1), e.message); } }
+  if (!imagens.length) { log('ver_fotos', p, 'nenhuma foto aberta (' + lista.length + ' na ficha)'); return 'Não consegui abrir as fotos deste imóvel. Diga ao cliente que vai confirmar.'; }
   log('ver_fotos', p, imagens.length + ' foto(s)');
-  return { texto: `Fotos de ${p} (${imagens.map(i => i.nome).join(', ')}). Responda só o que a foto mostra com clareza (ex.: "o portão é um só, basculante, com a porta de pedestre nele"); o que a foto não mostra, diga que vai confirmar. Não invente medida, material nem marca. Se ajudar, mande ao cliente a foto que mostra isso (enviar_arquivo com ${p}/<nome da foto>).`, imagens };
+  return { texto: `Fotos de ${p}, na ordem da ficha (${imagens.map(i => i.nome).join(', ')}; a foto 1 é a fachada). Responda só o que a foto mostra com clareza (ex.: "o portão é um só, basculante, com a porta de pedestre nele"); o que a foto não mostra, diga que vai confirmar. Não invente medida, material nem marca. Se ajudar, mande ao cliente a foto que mostra isso (enviar_arquivo).`, imagens };
 }
 async function executar(nome, entrada, ctx) {
   try {
