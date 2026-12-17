@@ -390,6 +390,7 @@ function sistemaDono(ctx) {
 // ---------- ferramentas ----------
 const FERRAMENTAS = [
   { name: 'ler_ficha', description: 'Lê a ficha de um imóvel do catálogo (descrição pronta do CRM, dados e lista de fotos e vídeo). Use a ref (ex.: "913") ou parte do nome da rua/residencial.', input_schema: { type: 'object', properties: { busca: { type: 'string' } }, required: ['busca'] } },
+  { name: 'ver_fotos', description: 'Olha as fotos de um imóvel do catálogo (você vê as imagens; nada vai para o cliente). Use ANTES de dizer "vou confirmar" ou de pedir ao captador, quando o cliente pergunta algo que a ficha não traz e a foto pode mostrar: portão (um só, basculante com porta de pedestre, ou separado), garagem coberta, muro, pátio, quintal, varanda, escada, piso, fachada. quais = "fachada" (só a foto 1) ou "todas" (até 6 fotos).', input_schema: { type: 'object', properties: { busca: { type: 'string', description: 'ref ou nome do imóvel' }, quais: { type: 'string', enum: ['fachada', 'todas'] }, pergunta: { type: 'string', description: 'o que o cliente quer saber' } }, required: ['busca'] } },
   { name: 'enviar_arquivo', description: 'Envia ao cliente uma foto, um vídeo ou um PDF (planta ou projeto) do catálogo (caminho relativo à pasta do catálogo) ou uma imagem por link https. A legenda vai junto com a mídia. FOTOS DO IMÓVEL: quando o cliente quer ver as fotos, chame UMA vez com qualquer foto do imóvel e o sistema manda TODAS as fotos dele, sem legenda (você não enxerga as fotos: nunca escreva legenda dizendo o que aparece nelas). Só foto, vídeo e PDF: a ficha do imóvel (ficha.md) e os outros arquivos de texto são internos e nunca vão para o cliente.', input_schema: { type: 'object', properties: { caminho: { type: 'string' }, legenda: { type: 'string' } }, required: ['caminho'] } },
   { name: 'simular_fluxo', description: 'Monta a simulação do pagamento de um imóvel e devolve o texto pronto para mandar ao cliente, por texto, do jeito que veio. O financiamento já sai calculado do jeito mais atrativo para o cliente (avaliação do banco ou preço, o que for maior; não fale da avaliação ao cliente) e a parcela do financiamento sai como estimativa pelo valor financiado, R$ 6,50 a cada R$ 1.000 (nunca pela renda). Sem os números dele, monta o FLUXO PADRÃO: sinal de R$ 10 mil, parcelas de R$ 1.500 por mês até 3 meses depois da entrega, reforço de R$ 5 mil em cada dezembro e o que sobrar na entrega das chaves. Chame assim na PRIMEIRA vez (só imovel), sem perguntar nada antes. Depois mude SÓ o que o cliente falar: imovel = ref (ex.: "832") ou parte do nome da rua/residencial. sinal = quanto ele dá na assinatura. parcela = quanto ele consegue pagar por mês (vale para as parcelas da entrada e para o pós-chaves). balao = valor do reforço de cada dezembro (0 quando ele disser que não consegue reforço no fim do ano). reforco = quanto o cliente DISSE que consegue dar na entrega das chaves, em reais (0 quando ele disser que não consegue nada na entrega). pos_chaves = máximo de parcelas mensais DEPOIS da entrega para o que faltar (mande 24, que é o máximo da regra PÓS-CHAVES; a ferramenta usa só as parcelas que precisar, no valor de parcela dele; se sobrar menos que uma parcela, esse resto fica na entrega das chaves para a conta fechar): o texto já sai avisando que depende de a construtora aceitar e que se formaliza na proposta, no escritório. fgts = saldo de FGTS que ele tem hoje: mande SÓ depois que o cliente falar de FGTS. carteira = true se ele disse que trabalha de carteira assinada e quer usar o FGTS: aí o FGTS cresce até a entrega. renda = renda bruta mensal da família, só se ele informou (serve para o FGTS de quem é de carteira assinada; não muda a parcela do financiamento). completo = true só quando o cliente PEDIR a conta completa de novo (sem isso, da segunda vez em diante a ferramenta devolve só os valores para você dizer o que mudou em 1 a 3 linhas).', input_schema: { type: 'object', properties: { imovel: { type: 'string' }, sinal: { type: 'number' }, parcela: { type: 'number' }, balao: { type: 'number' }, reforco: { type: 'number' }, pos_chaves: { type: 'number' }, fgts: { type: 'number' }, carteira: { type: 'boolean' }, renda: { type: 'number' }, completo: { type: 'boolean' } }, required: ['imovel'] } },
   { name: 'avisar_djhonata', description: 'Avisa o Djhonata, só no que é essencial: visita marcada, desmarcada ou remarcada; cliente que pede para falar com uma pessoa; indicação; permuta de terreno; projeto que NÃO está na pasta do imóvel ("ENVIAR PROJETO"); cliente quente que esfriou. Dúvida de cliente que você não sabe responder também entra aqui, mas fica anotada no CRM para ele responder, sem ir para o celular dele. Não use para contar o que você ofereceu nem como a conversa está indo. O cliente não vê e não fica sabendo desse aviso: com ele você continua falando em primeira pessoa, como o próprio Djhonata (ex.: "isso eu não tenho aqui agora; te passo quando tu vier aqui no escritório"), nunca "pedi para o Djhonata".', input_schema: { type: 'object', properties: { texto: { type: 'string' } }, required: ['texto'] } },
@@ -988,9 +989,28 @@ async function geoRotina(max = 12) {   // aos poucos: localiza no mapa os imóve
 setInterval(() => geoRotina().catch(e => log('geo', e.message)), 10 * 60e3);
 setTimeout(() => geoRotina().catch(e => log('geo', e.message)), 90e3);
 
+function conteudoFerr(r) {   // 17/12/2026: ferramenta pode devolver imagens (ver_fotos) para a IA olhar
+  if (r && typeof r === 'object' && Array.isArray(r.imagens)) return [{ type: 'text', text: String(r.texto || '').slice(0, 20000) }].concat(r.imagens.slice(0, 6).map(i => ({ type: 'image', source: { type: 'base64', media_type: i.media_type || 'image/jpeg', data: i.data } })));
+  return String(r).slice(0, 20000);
+}
+function txtFerr(r) { return r && typeof r === 'object' && Array.isArray(r.imagens) ? String(r.texto || '') + ' [' + r.imagens.length + ' foto(s)]' : String(r); }
+async function verFotos(entrada) {   // 17/12/2026 (Djhonata, portão do Raiser I: "tu não consegue ver na imagem? dá pra ver que é um portão só"): a assistente olha a foto antes de dizer "vou confirmar" ou perguntar ao captador
+  { const cand = pastasPorTexto((entrada || {}).busca || ''); if (cand.length > 1) return ambiguoTxt(entrada.busca, cand); }
+  const p = acharPasta((entrada || {}).busca || ''); if (!p) return parecidasTxt((entrada || {}).busca) + 'Imóvel não encontrado no catálogo.';
+  const dir = path.join(CATALOGO, p), f1 = path.basename(String((midiaDaOferta(p) || {}).foto1 || ''));
+  let arqs = fs.readdirSync(dir).filter(f => EXT_IMG.test(f)).sort((a, b) => a.localeCompare(b, 'pt', { numeric: true }));
+  if (f1 && arqs.includes(f1)) arqs = [f1].concat(arqs.filter(f => f !== f1));
+  arqs = arqs.slice(0, String((entrada || {}).quais || '') === 'todas' ? 6 : 1);
+  const imagens = [];
+  for (const f of arqs) { try { const buf = await ffmpegBuf(['-v', 'error', '-i', path.join(dir, f), '-vf', "scale='min(1024,iw)':-2", '-q:v', '5', '-frames:v', '1', '-f', 'mjpeg', 'pipe:1'], 60000); if (buf && buf.length > 500) imagens.push({ media_type: 'image/jpeg', data: buf.toString('base64'), nome: f }); } catch (e) { log('ver_fotos', p, f, e.message); } }
+  if (!imagens.length) return 'Não consegui abrir as fotos deste imóvel. Diga ao cliente que vai confirmar.';
+  log('ver_fotos', p, imagens.length + ' foto(s)');
+  return { texto: `Fotos de ${p} (${imagens.map(i => i.nome).join(', ')}). Responda só o que a foto mostra com clareza (ex.: "o portão é um só, basculante, com a porta de pedestre nele"); o que a foto não mostra, diga que vai confirmar. Não invente medida, material nem marca. Se ajudar, mande ao cliente a foto que mostra isso (enviar_arquivo com ${p}/<nome da foto>).`, imagens };
+}
 async function executar(nome, entrada, ctx) {
   try {
     if (nome === 'ler_regra') return lerRegraDemanda(entrada || {});
+    if (nome === 'ver_fotos') return await verFotos(entrada || {});   // 17/12/2026
     if (nome === 'distancia') {
       { const cand = pastasPorTexto(entrada.imovel || ''); if (cand.length > 1) return ambiguoTxt(entrada.imovel, cand); }   // 16/12/2026: rua com mais de um imóvel
       const p = acharPasta(entrada.imovel || ''); if (!p) return parecidasTxt(entrada.imovel) + 'Imóvel não encontrado no catálogo. Confira a ref no CATALOGO.md.';
@@ -2814,7 +2834,9 @@ const filas = new Map();
 // Ninguém responde mais ao captador: o que ele escrever fica guardado e vira pedido para o Heitor, que responde o cliente. O dado respondido fica no imóvel (ler_ficha).
 // Limites escolhidos por ele: uma por captador e por imóvel, no máximo 2 por dia para cada captador, de segunda a sexta das 9h às 18h e sábado das 9h às 12h.
 const CAP_MEU = '10', CAP_DIA_POR_CAPTADOR = 2, CAP_DIA_TOTAL = 8, CAP_ABERTA_DIAS = 7, CAP_MESMO_IMOVEL_DIAS = 3;
-function capEstado() { estado.capPerg = estado.capPerg || {}; const E = estado.capPerg; E.itens = E.itens || {}; E.caps = E.caps || {}; E.sabido = E.sabido || {}; return E; }
+function capEstado() { estado.capPerg = estado.capPerg || {}; const E = estado.capPerg; E.itens = E.itens || {}; E.caps = E.caps || {}; E.sabido = E.sabido || {};
+  if (!E.sabidoLimpo1712) { for (const r of Object.keys(E.sabido)) E.sabido[r] = (E.sabido[r] || []).filter(x => x && x.pergunta); E.sabidoLimpo1712 = true; }   // 17/12/2026: tira a confirmação de visita que entrou como dado do imóvel
+  return E; }
 function capHorario(ms) { const d = new Date((ms || Date.now()) - 3 * 3600e3), ds = d.getUTCDay(), h = d.getUTCHours(); return (ds >= 1 && ds <= 5 && h >= 9 && h < 18) || (ds === 6 && h >= 9 && h < 12); }
 function capDiaSP(ms) { return new Date((ms || Date.now()) - 3 * 3600e3).toISOString().slice(0, 10); }
 function capLimpa(p) {   // a pergunta do cliente em uma frase, sem telefone, CPF nem marcação
@@ -3017,7 +3039,12 @@ function capFechar(p, agora) {
   }
   const resp = String(p.resposta || '').replace(/\s+/g, ' ').trim().slice(0, 400);
   it.status = resp ? 'respondida' : 'sem_resposta'; it.resposta = resp; it.fechadaEm = agora;
-  if (resp) { const L = (E.sabido[it.ref] = E.sabido[it.ref] || []); L.push({ pergunta: it.perguntas.join(' '), resposta: resp, em: agora, captador: it.capNome }); if (L.length > 20) L.splice(0, L.length - 20); }
+  if (resp && it.tipo !== 'visita') {   // 17/12/2026: confirmação de visita não é dado do imóvel
+    const L = (E.sabido[it.ref] = E.sabido[it.ref] || []), perg = it.perguntas.join(' ');
+    const ant = p.corrigir ? L.slice().reverse().find(x => x.pergunta === perg) : null;   // 17/12/2026 (Djhonata, portão do Raiser I visto na foto): "corrigir" troca o dado gravado em vez de somar outro
+    if (ant) { ant.resposta = resp; ant.em = agora; ant.captador = String(p.por || 'Djhonata').slice(0, 40); }
+    else { L.push({ pergunta: perg, resposta: resp, em: agora, captador: it.capNome }); if (L.length > 20) L.splice(0, L.length - 20); }
+  }
   for (const x of (estado.pedidosEquipe || [])) if (x.cap === it.id && !x.feito) { x.feito = true; x.feitoEm = new Date(agora).toISOString(); }
   salvarEstado(); log('pergunta ao captador fechada:', it.capNome, 'ref ' + it.ref, resp ? 'com resposta' : 'sem resposta');
   return { http: 200, corpo: { ok: true, item: capPublico(it) } };
@@ -3350,6 +3377,7 @@ function travaRetornoSemCombinado(ctx, entrada) {
 }
 async function ensaioFerramenta(nome, entrada, ctx) {
   if (nome === 'ler_regra') return lerRegraDemanda(entrada || {});
+  if (nome === 'ver_fotos') return verFotos(entrada || {});   // 17/12/2026: só lê as fotos, vale igual no teste
   if (nome === 'enviar_arquivo' && ctx.demanda) { const c = String((entrada || {}).caminho || ''); if (/\.mp4$/i.test(c)) { ctx.videos = ctx.videos || new Set(); if (ctx.videos.has(c)) return 'Esse vídeo já foi enviado nesta conversa: não mande de novo. Siga a conversa só com texto.'; ctx.videos.add(c); } }
   if (ENSAIO_LEITURA.has(nome)) return executar(nome, entrada, ctx);
   // 26/11/2026: no ensaio a resposta tem que ser igual à de verdade; antes dizia "nada saiu de verdade" e a IA achava que o vídeo tinha falhado
@@ -3475,8 +3503,8 @@ async function rodarEnsaioCorpo(p, jid, ctx, ensaioOrig) {
         if (bl.type === 'text') { let t = tirarMarcacao(bl.text || ''); try { if (t && !/📋/.test(t)) t = revisorFixo(t, true).texto; } catch (e) { } try { if (t) t = aplicarTravas({ jid, ultCli: ultimaFalaCliente(ctx) || '' }, t, true); } catch (e) { } if (t) t = fuGarantirDia(txt, t);   /* 13/12/2026 (Igor, programador): o ensaio aplica as travas do gerente igual ao atendimento real (teste perfil 10) */ if (t && !/^NO_REPLY\b/.test(t)) ensaio.saida.push({ autor: 'ia', texto: generoDoDono(t) }); }   // 27/11/2026: o ensaio passa pelos mesmos consertos fixos do revisor
         else if (bl.type === 'tool_use') {
           const r = await ensaioFerramenta(bl.name, bl.input || {}, ctx);
-          ensaio.saida.push({ autor: 'ferramenta', texto: bl.name + ' ' + JSON.stringify(bl.input || {}).slice(0, 300) + ' => ' + String(r).slice(0, 400) });
-          resultados.push({ type: 'tool_result', tool_use_id: bl.id, content: String(r).slice(0, 20000) });
+          ensaio.saida.push({ autor: 'ferramenta', texto: bl.name + ' ' + JSON.stringify(bl.input || {}).slice(0, 300) + ' => ' + txtFerr(r).slice(0, 400) });
+          resultados.push({ type: 'tool_result', tool_use_id: bl.id, content: conteudoFerr(r) });
         }
       }
       if (!resultados.length) break;
@@ -3990,7 +4018,7 @@ async function responder(f) {
         usouFerramenta = true;
         const r = await executar(bloco.name, bloco.input || {}, ctx);
         if (bloco.name === 'enviar_arquivo' && ctx.notas.length) saida.push(ctx.notas.pop());
-        resultados.push({ type: 'tool_result', tool_use_id: bloco.id, content: String(r).slice(0, 20000) });
+        resultados.push({ type: 'tool_result', tool_use_id: bloco.id, content: conteudoFerr(r) });
       }
     }
     // usou ferramenta: devolve o resultado sempre (mesmo quando ela marca "end_turn"; sem isso a IA dá erro 400)
@@ -4077,7 +4105,7 @@ async function rascunhoFazer(item) {
     const res = [];
     for (const bl of resp.content || []) {
       if (bl.type === 'text' && String(bl.text || '').trim()) texto = String(bl.text).trim();
-      else if (bl.type === 'tool_use') { let r = ''; try { r = RASC_FERR.includes(bl.name) ? await executar(bl.name, bl.input || {}, ctxF) : 'Ferramenta indisponível no rascunho.'; } catch (e) { r = 'erro: ' + e.message; } res.push({ type: 'tool_result', tool_use_id: bl.id, content: String(r).slice(0, 20000) }); }
+      else if (bl.type === 'tool_use') { let r = ''; try { r = RASC_FERR.includes(bl.name) ? await executar(bl.name, bl.input || {}, ctxF) : 'Ferramenta indisponível no rascunho.'; } catch (e) { r = 'erro: ' + e.message; } res.push({ type: 'tool_result', tool_use_id: bl.id, content: conteudoFerr(r) }); }
     }
     if (res.length) { messages.push({ role: 'user', content: res }); texto = ''; continue; }
     break;
@@ -7447,8 +7475,8 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
                   else if (!okTel && ((bl.name === 'agenda_visita' && !/consult|livre|ver/i.test(String(en.acao || ''))) || (bl.name === 'registrar_crm' && /visita/i.test(String(en.novoStatus || ''))))) r = 'FALTA O TELEFONE: no Messenger, peça "Me passa teu telefone com DDD pra eu deixar teu horário reservado?" e só marque depois que ele passar. Não confirme a visita ainda.';
                   else if (okTel || (bl.name === 'agenda_visita' && !/^marc/i.test(String(en.acao || '')))) r = await executar(bl.name, en, ctx);   // 05/12/2026: consulta da agenda é a de verdade, mesmo sem telefone
                   else r = await ensaioFerramenta(bl.name, en, ctx);
-                  job.ferramentas.push(bl.name + ' ' + JSON.stringify(en).slice(0, 200) + ' => ' + String(r).slice(0, 200));
-                  resultados.push({ type: 'tool_result', tool_use_id: bl.id, content: String(r).slice(0, 20000) });
+                  job.ferramentas.push(bl.name + ' ' + JSON.stringify(en).slice(0, 200) + ' => ' + txtFerr(r).slice(0, 200));
+                  resultados.push({ type: 'tool_result', tool_use_id: bl.id, content: conteudoFerr(r) });
                 }
               }
               if (!resultados.length) break;
