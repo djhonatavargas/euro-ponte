@@ -2324,6 +2324,10 @@ async function pacoteEscritorio(jid, autor, extra) {   // foto e endereço só n
 // Reações (pedido do Djhonata, 16/11/2026): ele reage às mensagens dos clientes com 🙏🏼 e ✅ e a assistente faz igual.
 // A IA escreve [[reagir:🙏🏼]] ou [[reagir:✅]] e o servidor reage à última mensagem do cliente (só esses dois emojis; nunca joinha).
 const RE_REAGIR = /\[\[\s*reag(?:ir|e|ão|ao)\s*:\s*([^\]]*?)\s*\]\]/gi;
+// 17/12/2026 (Djhonata, print "o que é isso? NO_REPLY"): a Bia reagiu 🙏🏼 e escreveu NO_REPLY na mesma resposta ("[[reagir:🙏🏼]] NO_REPLY"). O servidor só barrava o
+// NO_REPLY no começo do texto; a reação saiu e o NO_REPLY chegou ao cliente. Agora o código de "não responder" nunca sai, em nenhuma posição, no WhatsApp e no Messenger.
+const RE_NO_REPLY = /\bNO[_ ]?REPLY\b\.?|\bno_reply\b\.?/g;
+function semNoReply(t) { return String(t || '').replace(RE_NO_REPLY, '').replace(/^[ \t]*nada a fazer\W*$/gim, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().replace(/^(?:-{3,}\s*)+/, '').replace(/(?:\s*-{3,})+$/, '').trim(); }
 const emojiReacao = (e) => /🙏|bencao|benção|obrigad/i.test(String(e)) ? '🙏🏼' : /✅|✔|☑|👍|ok/i.test(String(e)) ? '✅' : '';
 async function reagir(jid, emoji) {
   const e = emojiReacao(emoji); if (!e || !sock) return false;
@@ -2675,7 +2679,7 @@ function textoSemRepetirAudio(jid, s) {
 }
 async function enviarSaida(jid, texto, autor = 'ia', extra) {   // devolve o que saiu (para a memória da conversa)
   const feitos = [];
-  { let pedida = null; texto = String(texto || '').replace(RE_REAGIR, (m, e) => { if (!pedida) pedida = e; return ''; }).replace(/\n{3,}/g, '\n\n');
+  { let pedida = null; texto = semNoReply(String(texto || '').replace(RE_REAGIR, (m, e) => { if (!pedida) pedida = e; return ''; }));
     if (pedida && autor === 'ia') { const r = await reagir(jid, pedida); if (r) feitos.push('[[reagir:' + r + ']]'); }
     if (!String(texto).trim()) return feitos; }
   if (autor === 'ia') texto = semDiminutivo(generoDoDono(texto));
@@ -7306,7 +7310,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
               messages.push({ role: 'assistant', content: (resp.content || []).length ? resp.content : [{ type: 'text', text: '(sem resposta)' }] });
               const resultados = [];
               for (const bl of resp.content || []) {
-                if (bl.type === 'text') { let t = tirarMarcacao(bl.text || ''); try { if (t && !/📋/.test(t)) t = revisorFixo(t, true).texto; } catch (e) { } try { if (t) t = aplicarTravas({ jid, nome, telefone: ctx.telefone, ultCli: String(((msgs.filter(m => m.de === 'cliente').pop()) || {}).texto || '') }, t, !okTel); } catch (e) { }   /* 15/12/2026 (Igor, programador): Messenger passa pelas travas do gerente (tu/teu), como o WhatsApp */ t = String(t || '').replace(/\[\[tts:\s*([\s\S]*?)\]\]/g, '$1').trim(); if (t && !/^NO_REPLY\b/.test(t)) for (const parte of t.split(/\n-{3,}\n/)) if (parte.trim()) job.respostas.push(parte.trim()); }
+                if (bl.type === 'text') { let t = tirarMarcacao(bl.text || ''); try { if (t && !/📋/.test(t)) t = revisorFixo(t, true).texto; } catch (e) { } try { if (t) t = aplicarTravas({ jid, nome, telefone: ctx.telefone, ultCli: String(((msgs.filter(m => m.de === 'cliente').pop()) || {}).texto || '') }, t, !okTel); } catch (e) { }   /* 15/12/2026 (Igor, programador): Messenger passa pelas travas do gerente (tu/teu), como o WhatsApp */ t = semNoReply(String(t || '').replace(/\[\[tts:\s*([\s\S]*?)\]\]/g, '$1').replace(RE_REAGIR, '')); if (t) for (const parte of t.split(/\n-{3,}\n/)) if (parte.trim()) job.respostas.push(parte.trim());   /* 17/12/2026: no Messenger não tem reação; a marcação e o NO_REPLY não vão para o cliente */ }
                 else if (bl.type === 'tool_use') {
                   const en = bl.input || {}; let r;
                   if (bl.name === 'enviar_arquivo' || bl.name === 'mandar_ao_cliente') r = 'No Messenger não vai vídeo, foto nem áudio: as fotos estão no anúncio. Descreva em texto, em 2 linhas, e siga a conversa.';
