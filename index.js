@@ -390,7 +390,7 @@ function sistemaDono(ctx) {
 // ---------- ferramentas ----------
 const FERRAMENTAS = [
   { name: 'ler_ficha', description: 'Lê a ficha de um imóvel do catálogo (descrição pronta do CRM, dados e lista de fotos e vídeo). Use a ref (ex.: "913") ou parte do nome da rua/residencial.', input_schema: { type: 'object', properties: { busca: { type: 'string' } }, required: ['busca'] } },
-  { name: 'ver_fotos', description: 'Olha as fotos de um imóvel do catálogo (você vê as imagens; nada vai para o cliente). Use ANTES de dizer "vou confirmar" ou de pedir ao captador, quando o cliente pergunta algo que a ficha não traz e a foto pode mostrar: portão (um só, basculante com porta de pedestre, ou separado), garagem coberta, muro, pátio, quintal, varanda, escada, piso, fachada. quais = "fachada" (só a foto 1) ou "todas" (até 6 fotos).', input_schema: { type: 'object', properties: { busca: { type: 'string', description: 'ref ou nome do imóvel' }, quais: { type: 'string', enum: ['fachada', 'todas'] }, pergunta: { type: 'string', description: 'o que o cliente quer saber' } }, required: ['busca'] } },
+  { name: 'ver_fotos', description: 'Olha as fotos ou a planta (projeto) de um imóvel do catálogo (você vê; nada vai para o cliente). Use ANTES de dizer "vou confirmar" ou de pedir ao captador, quando o cliente pergunta algo que a ficha não traz. FOTOS para o que se vê de fora e do acabamento: portão (um só, basculante com porta de pedestre, ou separado), garagem coberta, muro, pátio, quintal, varanda, piso, fachada. PLANTA para medida e disposição: área de cada cômodo (m²), medidas escritas, quantos quartos e banheiros, onde ficam cozinha, lavanderia e escada, largura da casa, área total. quais = "fachada" (só a foto 1), "todas" (até 6 fotos) ou "planta" (lê o projeto do imóvel).', input_schema: { type: 'object', properties: { busca: { type: 'string', description: 'ref ou nome do imóvel' }, quais: { type: 'string', enum: ['fachada', 'todas', 'planta'] }, arquivo: { type: 'string', description: 'só com quais = "planta": parte do nome do arquivo de projeto, quando há um por unidade ou pavimento (ex.: "superior", "esquina", "casa 3")' }, pergunta: { type: 'string', description: 'o que o cliente quer saber' } }, required: ['busca'] } },
   { name: 'enviar_arquivo', description: 'Envia ao cliente uma foto, um vídeo ou um PDF (planta ou projeto) do catálogo (caminho relativo à pasta do catálogo) ou uma imagem por link https. A legenda vai junto com a mídia. FOTOS DO IMÓVEL: quando o cliente quer ver as fotos, chame UMA vez com qualquer foto do imóvel e o sistema manda TODAS as fotos dele, sem legenda (você não enxerga as fotos: nunca escreva legenda dizendo o que aparece nelas). Só foto, vídeo e PDF: a ficha do imóvel (ficha.md) e os outros arquivos de texto são internos e nunca vão para o cliente.', input_schema: { type: 'object', properties: { caminho: { type: 'string' }, legenda: { type: 'string' } }, required: ['caminho'] } },
   { name: 'simular_fluxo', description: 'Monta a simulação do pagamento de um imóvel e devolve o texto pronto para mandar ao cliente, por texto, do jeito que veio. O financiamento já sai calculado do jeito mais atrativo para o cliente (avaliação do banco ou preço, o que for maior; não fale da avaliação ao cliente) e a parcela do financiamento sai como estimativa pelo valor financiado, R$ 6,50 a cada R$ 1.000 (nunca pela renda). Sem os números dele, monta o FLUXO PADRÃO: sinal de R$ 10 mil, parcelas de R$ 1.500 por mês até 3 meses depois da entrega, reforço de R$ 5 mil em cada dezembro e o que sobrar na entrega das chaves. Chame assim na PRIMEIRA vez (só imovel), sem perguntar nada antes. Depois mude SÓ o que o cliente falar: imovel = ref (ex.: "832") ou parte do nome da rua/residencial. sinal = quanto ele dá na assinatura. parcela = quanto ele consegue pagar por mês (vale para as parcelas da entrada e para o pós-chaves). balao = valor do reforço de cada dezembro (0 quando ele disser que não consegue reforço no fim do ano). reforco = quanto o cliente DISSE que consegue dar na entrega das chaves, em reais (0 quando ele disser que não consegue nada na entrega). pos_chaves = máximo de parcelas mensais DEPOIS da entrega para o que faltar (mande 24, que é o máximo da regra PÓS-CHAVES; a ferramenta usa só as parcelas que precisar, no valor de parcela dele; se sobrar menos que uma parcela, esse resto fica na entrega das chaves para a conta fechar): o texto já sai avisando que depende de a construtora aceitar e que se formaliza na proposta, no escritório. fgts = saldo de FGTS que ele tem hoje: mande SÓ depois que o cliente falar de FGTS. carteira = true se ele disse que trabalha de carteira assinada e quer usar o FGTS: aí o FGTS cresce até a entrega. renda = renda bruta mensal da família, só se ele informou (serve para o FGTS de quem é de carteira assinada; não muda a parcela do financiamento). completo = true só quando o cliente PEDIR a conta completa de novo (sem isso, da segunda vez em diante a ferramenta devolve só os valores para você dizer o que mudou em 1 a 3 linhas).', input_schema: { type: 'object', properties: { imovel: { type: 'string' }, sinal: { type: 'number' }, parcela: { type: 'number' }, balao: { type: 'number' }, reforco: { type: 'number' }, pos_chaves: { type: 'number' }, fgts: { type: 'number' }, carteira: { type: 'boolean' }, renda: { type: 'number' }, completo: { type: 'boolean' } }, required: ['imovel'] } },
   { name: 'avisar_djhonata', description: 'Avisa o Djhonata, só no que é essencial: visita marcada, desmarcada ou remarcada; cliente que pede para falar com uma pessoa; indicação; permuta de terreno; projeto que NÃO está na pasta do imóvel ("ENVIAR PROJETO"); cliente quente que esfriou. Dúvida de cliente que você não sabe responder também entra aqui, mas fica anotada no CRM para ele responder, sem ir para o celular dele. Não use para contar o que você ofereceu nem como a conversa está indo. O cliente não vê e não fica sabendo desse aviso: com ele você continua falando em primeira pessoa, como o próprio Djhonata (ex.: "isso eu não tenho aqui agora; te passo quando tu vier aqui no escritório"), nunca "pedi para o Djhonata".', input_schema: { type: 'object', properties: { texto: { type: 'string' } }, required: ['texto'] } },
@@ -989,11 +989,17 @@ async function geoRotina(max = 12) {   // aos poucos: localiza no mapa os imóve
 setInterval(() => geoRotina().catch(e => log('geo', e.message)), 10 * 60e3);
 setTimeout(() => geoRotina().catch(e => log('geo', e.message)), 90e3);
 
-function conteudoFerr(r) {   // 17/12/2026: ferramenta pode devolver imagens (ver_fotos) para a IA olhar
-  if (r && typeof r === 'object' && Array.isArray(r.imagens)) return [{ type: 'text', text: String(r.texto || '').slice(0, 20000) }].concat(r.imagens.slice(0, 6).map(i => ({ type: 'image', source: { type: 'base64', media_type: i.media_type || 'image/jpeg', data: i.data } })));
+function conteudoFerr(r) {   // 17/12/2026: ferramenta pode devolver imagens (ver_fotos) e a planta em PDF para a IA olhar
+  if (r && typeof r === 'object' && (Array.isArray(r.imagens) || Array.isArray(r.docs))) return [{ type: 'text', text: String(r.texto || '').slice(0, 20000) }].concat((r.imagens || []).slice(0, 6).map(i => ({ type: 'image', source: { type: 'base64', media_type: i.media_type || 'image/jpeg', data: i.data } })), (r.docs || []).slice(0, 4).map(d => ({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: d.data } })));
   return String(r).slice(0, 20000);
 }
-function txtFerr(r) { return r && typeof r === 'object' && Array.isArray(r.imagens) ? String(r.texto || '') + ' [' + r.imagens.length + ' foto(s)]' : String(r); }
+function txtFerr(r) { return r && typeof r === 'object' && (Array.isArray(r.imagens) || Array.isArray(r.docs)) ? String(r.texto || '') + ' [' + (r.imagens || []).length + ' imagem(ns)' + ((r.docs || []).length ? ', ' + r.docs.length + ' PDF' : '') + ']' : String(r); }
+// 17/12/2026: se a API recusar o PDF da planta (arquivo estragado, grande demais), a resposta segue sem ele em vez de a Bia ficar sem responder
+function temDocsIA(ms) { try { return (ms || []).some(m => Array.isArray(m.content) && m.content.some(b => b && (b.type === 'document' || (b.type === 'tool_result' && Array.isArray(b.content) && b.content.some(x => x && x.type === 'document'))))); } catch (e) { return false; } }
+function semDocsIA(ms) {
+  const aviso = { type: 'text', text: '(A planta em PDF não abriu aqui. Não invente medida nem cômodo: diga ao cliente que vai confirmar.)' };
+  return (ms || []).map(m => !Array.isArray(m.content) ? m : Object.assign({}, m, { content: m.content.map(b => b && b.type === 'document' ? aviso : b && b.type === 'tool_result' && Array.isArray(b.content) ? Object.assign({}, b, { content: b.content.map(x => x && x.type === 'document' ? aviso : x) }) : b) }));
+}
 function fotosDaFichaLista(pasta) {   // 17/12/2026: as fotos na ordem da ficha (caminho no catálogo ou link do Loft); sem lista, as fotos da pasta
   const out = [];
   try { const m = /^- Fotos[^\n]*\n((?:[ \t]+- .+\n?)+)/m.exec(lerTexto(path.join(pasta, 'ficha.md')));
@@ -1015,9 +1021,54 @@ async function fotoParaIA(item) {   // bytes da foto (local ou link), reduzida s
   if (!tipo || !buf || buf.length < 500) throw new Error('não é imagem');
   return { media_type: tipo, data: buf.toString('base64') };
 }
+function pdfPaginas(buf) {   // 17/12/2026: páginas de um PDF sem biblioteca (conta os objetos /Type /Page, também dentro de object streams comprimidos)
+  const s = buf.toString('latin1'), re = /\/Type\s*\/Page(?![A-Za-z])/g, zlib = require('zlib');
+  let n = (s.match(re) || []).length, i = 0;
+  while ((i = s.indexOf('/ObjStm', i)) >= 0) {
+    const ini = s.indexOf('stream', i); if (ini < 0) break;
+    let a = ini + 6; if (s[a] === '\r') a++; if (s[a] === '\n') a++;
+    const fim = s.indexOf('endstream', a); if (fim < 0) break;
+    try { n += (zlib.inflateSync(buf.subarray(a, fim), { finishFlush: zlib.constants.Z_SYNC_FLUSH }).toString('latin1').match(re) || []).length; } catch (e) { }
+    i = fim;
+  }
+  return n;
+}
+const PLANTA_PAG_MAX = 8, PLANTA_BYTES_MAX = 6e6;
+async function verPlanta(p, entrada) {   // 17/12/2026 (Djhonata: "um dado técnico que pode ser encontrado na planta, ela consegue ver também?"): a assistente lê o projeto do imóvel (PDF ou imagem)
+  const arqs = projetosDaPasta(p);
+  if (!arqs.length) return 'Este imóvel não tem planta nem projeto guardado no servidor. Não invente medida nem cômodo: diga ao cliente que vai confirmar.';
+  const so = (x) => semAcento(x).replace(/[^a-z0-9]+/g, ' ').trim();
+  const nota = (a) => { const n = so(a.split('/').pop()); return /hidro|sanit|eletr|\brrt\b|\bart\b|estrutur|memorial|incendio|ppci|spda|fundac/.test(n) ? 3 : /implanta|situa|cobertura|fachada|corte|localiz/.test(n) ? 1 : 0; };
+  const q = so(String((entrada || {}).arquivo || ''));
+  let sel = q ? arqs.filter(a => so(a.split('/').pop()).includes(q)) : [];
+  const aviso = q && !sel.length ? `Não achei arquivo com "${String(entrada.arquivo).slice(0, 40)}"; mostro os outros. ` : '';
+  if (!sel.length) sel = arqs.filter(a => nota(a) < 3);
+  if (!sel.length) sel = arqs.slice();
+  sel.sort((a, b) => nota(a) - nota(b) || a.localeCompare(b, 'pt', { numeric: true }));
+  const imagens = [], docs = [], usados = [], fora = []; let pags = 0, bytes = 0;
+  for (const a of sel) {
+    const nome = a.split('/').pop();
+    try {
+      if (/\.pdf$/i.test(a)) {
+        const buf = fs.readFileSync(path.join(CATALOGO, a));
+        if (buf.subarray(0, 5).toString('latin1') !== '%PDF-') { fora.push(nome + ' (não é PDF)'); continue; }
+        const n = pdfPaginas(buf) || 1;
+        if (pags + n > PLANTA_PAG_MAX || bytes + buf.length > PLANTA_BYTES_MAX) { fora.push(`${nome} (${n} pág.)`); continue; }
+        docs.push({ data: buf.toString('base64'), nome }); pags += n; bytes += buf.length; usados.push(`${nome} (${n} pág.)`);
+      } else {
+        if (pags + 1 > PLANTA_PAG_MAX) { fora.push(nome); continue; }
+        const im = await fotoParaIA(a); imagens.push(Object.assign(im, { nome })); pags += 1; usados.push(nome);
+      }
+    } catch (e) { fora.push(nome + ' (não abriu)'); log('ver_fotos planta', p, nome, e.message); }
+  }
+  if (!docs.length && !imagens.length) { log('ver_fotos planta', p, 'nada aberto', fora.join('; ')); return `Não consegui abrir a planta deste imóvel. Não invente medida nem cômodo: diga ao cliente que vai confirmar.`; }
+  log('ver_fotos planta', p, usados.join(', ') + (fora.length ? ' | fora: ' + fora.join('; ') : ''));
+  return { texto: `${aviso}Planta/projeto de ${p}: ${usados.join(', ')}${fora.length ? `. Não abri agora: ${fora.join('; ')} (para ver, chame de novo com arquivo = parte do nome)` : ''}. Responda só o que a planta mostra com clareza: cômodos, área de cada cômodo (ex.: "a sala tem 12,02 m²"), medidas escritas (as cotas costumam estar em centímetros: 350 = 3,50 m), onde fica cada cômodo, escada, lavanderia, garagem, área total. Medida só a que está escrita na planta: nunca calcule pela escala. A planta costuma mostrar o conjunto todo (várias casas): responda pela casa que o cliente está olhando; as de meio são iguais, as de ponta podem mudar. Não fale de proprietário, CPF, CNPJ nem do arquiteto do carimbo. O que a planta não mostra com clareza, diga que vai confirmar. Se o cliente quiser ver, ofereça mandar a planta (o arquivo só vai depois que ele pedir ou aceitar).`, imagens, docs };
+}
 async function verFotos(entrada) {   // 17/12/2026 (Djhonata, portão do Raiser I: "tu não consegue ver na imagem? dá pra ver que é um portão só"): a assistente olha a foto antes de dizer "vou confirmar" ou perguntar ao captador
   { const cand = pastasPorTexto((entrada || {}).busca || ''); if (cand.length > 1) return ambiguoTxt(entrada.busca, cand); }
   const p = acharPasta((entrada || {}).busca || ''); if (!p) return parecidasTxt((entrada || {}).busca) + 'Imóvel não encontrado no catálogo.';
+  if (String((entrada || {}).quais || '') === 'planta') return await verPlanta(p, entrada || {});   // 17/12/2026
   const lista = fotosDaFichaLista(p).slice(0, String((entrada || {}).quais || '') === 'todas' ? 6 : 1);
   const imagens = [];
   for (const [i, it] of lista.entries()) { try { const im = await fotoParaIA(it); imagens.push(Object.assign(im, { nome: 'foto ' + (i + 1) })); } catch (e) { log('ver_fotos', p, 'foto ' + (i + 1), e.message); } }
@@ -1168,8 +1219,8 @@ async function executar(nome, entrada, ctx) {
       const projTxt = projs.length
         ? projs.length > 1
           // 16/11/2026 (pedido do Djhonata): unidades diferentes (esquina, subesquina, meio) têm projeto próprio; vai o da unidade negociada, nunca o de outra
-          ? `\nPROJETOS NA PASTA (${projs.length} arquivos, um por unidade ou tipo; o nome do arquivo diz de qual é): ${projs.join(' | ')}. Se o cliente pedir a planta ou o projeto, mande SÓ o arquivo da unidade que está sendo negociada, com enviar_arquivo e uma legenda curta dizendo de qual casa é, e depois convide com dois horários. Como ler o nome: "un 8" ou "unidade 8" é a casa 8; "tipo" é o projeto das casas de meio, que são iguais entre si; arquivo sem número de unidade (térreo, superior, arquitetônico) vale para o conjunto todo. Se ainda não estiver claro qual casa o cliente quer, pergunte antes, numa frase só, qual casa ele está olhando (o número, ou se é a de esquina ou a de meio) e só então mande. Nunca mande o projeto de uma unidade como se fosse de outra. Não mande sem ele pedir.`
-          : `\nPROJETO NA PASTA: ${projs.join(' | ')}. Se o cliente pedir a planta ou o projeto, mande este arquivo com enviar_arquivo, com uma legenda curta, e depois convide com dois horários. Não mande sem ele pedir.`
+          ? `\nPROJETOS NA PASTA (${projs.length} arquivos, um por unidade ou tipo; o nome do arquivo diz de qual é): ${projs.join(' | ')}. Para responder medida, área ou cômodo, leia antes a planta com ver_fotos (quais = "planta", arquivo = parte do nome da unidade); só diga que vai confirmar o que a planta não mostrar. Se o cliente pedir a planta ou o projeto, mande SÓ o arquivo da unidade que está sendo negociada, com enviar_arquivo e uma legenda curta dizendo de qual casa é, e depois convide com dois horários. Como ler o nome: "un 8" ou "unidade 8" é a casa 8; "tipo" é o projeto das casas de meio, que são iguais entre si; arquivo sem número de unidade (térreo, superior, arquitetônico) vale para o conjunto todo. Se ainda não estiver claro qual casa o cliente quer, pergunte antes, numa frase só, qual casa ele está olhando (o número, ou se é a de esquina ou a de meio) e só então mande. Nunca mande o projeto de uma unidade como se fosse de outra. Não mande sem ele pedir.`
+          : `\nPROJETO NA PASTA: ${projs.join(' | ')}. Para responder medida, área ou cômodo, leia antes a planta com ver_fotos (quais = "planta"); só diga que vai confirmar o que a planta não mostrar. Se o cliente pedir a planta ou o projeto, mande este arquivo com enviar_arquivo, com uma legenda curta, e depois convide com dois horários. Não mande sem ele pedir.`
         : `\nPROJETO: não há arquivo de projeto na pasta deste imóvel. Se o cliente pedir a planta ou o projeto, diga uma vez "Vou separar o projeto e já te mando aqui" e use avisar_djhonata com "ENVIAR PROJETO", o nome do cliente e o imóvel.`;
       const nConj = (estado.conjuntos || {})[geoRef(p)];   // 13/11/2026: quantas casas tem o geminado, informado no CRM (campo "Casas no conjunto")
       const unid = nConj ? `\nPONTA OU MEIO: este conjunto tem ${nConj} casas (informado pelo Djhonata no CRM). De ponta são a casa 1 e a casa ${nConj}; as outras são de meio. Se perguntarem, responda na hora com o número da casa e o valor, sem pedir confirmação.` : /^- Unidades dispon[íi]veis:.*\d/mi.test(ficha) ? `\nPONTA OU MEIO: de ponta são a casa 1 e a de maior número do conjunto (some as disponíveis e as vendidas das anotações); as outras são de meio. Se perguntarem, responda com o número da casa e o valor.` : '';
@@ -2941,6 +2992,36 @@ function capSabidoTxt(ref) {   // o que um captador já respondeu sobre este im�
     return '\nINFORMADO PELO CAPTADOR DESTE IMÓVEL (dado conferido, pode dizer ao cliente): ' + L.slice(-8).map(x => `${x.pergunta} → ${x.resposta} (${new Date((x.em || 0) - 3 * 3600e3).toISOString().slice(8, 10)}/${new Date((x.em || 0) - 3 * 3600e3).toISOString().slice(5, 7)})`).join(' | ') + '.'; } catch (e) { return ''; }
 }
 function capPublico(it) { return it ? { id: it.id, tipo: it.tipo || 'pergunta', quando: it.quando, reagiuEm: it.reagiuEm ? new Date(it.reagiuEm).toISOString() : undefined, ref: it.ref, imovel: it.imovel, captador: it.capNome, cod: it.cod, perguntas: it.perguntas, clientes: it.clientes, pend: it.pend, enviadaEm: new Date(it.em).toISOString(), status: it.status, respostas: (it.respostas || []).map(r => ({ em: new Date(r.em).toISOString(), texto: r.texto })), resposta: it.resposta || '', fechadaEm: it.fechadaEm ? new Date(it.fechadaEm).toISOString() : '' } : null; }
+// 17/12/2026 (Djhonata, portão do Raiser I: "tu não consegue ver na imagem?"; e "um dado técnico que pode ser encontrado na planta"): antes de perguntar ao captador, a IA confere se as fotos e a planta do imóvel já respondem
+async function capConfereMidia(E, ref, pasta, perguntas, agora) {
+  const chave = ref + '|' + perguntas.map(x => semAcento(x)).join('|');
+  E.conferidas = E.conferidas || {};
+  const c = E.conferidas[chave];
+  if (c && c.em && agora - c.em < 864e5) return c.resposta || null;
+  if (c && c.rodando && agora - c.rodando < 180e3) return { rodando: true };
+  E.conferidas[chave] = { rodando: agora };
+  let resposta = null;
+  try {
+    const blocos = [];
+    for (const it of fotosDaFichaLista(pasta).slice(0, 4)) { try { const im = await fotoParaIA(it); blocos.push({ type: 'image', source: { type: 'base64', media_type: im.media_type, data: im.data } }); } catch (e) { } }
+    let pl = null; try { pl = await verPlanta(pasta, {}); } catch (e) { }
+    if (pl && typeof pl === 'object') blocos.push(...conteudoFerr(pl).slice(1));
+    if (blocos.length) {
+      const sis = 'Você confere, para um corretor de imóveis de Joinville, se as fotos e a planta (projeto) de um imóvel já respondem com clareza as perguntas de um cliente, para não incomodar o corretor que captou o imóvel. Fotos mostram o que se vê: portão, garagem coberta, muro, pátio, varanda, piso, fachada. A planta mostra cômodos, área de cada cômodo, medidas escritas e a disposição; a planta costuma ter o conjunto todo (várias casas). Só conta o que se vê sem dúvida; medida só a que está escrita. NÃO se vê: acabamento escolhido, valor, condomínio, documento, prazo, condição de pagamento, o que a construtora aceita, decisão do dono. Responda só com JSON numa linha: {"responde": true ou false, "resposta": "a resposta em português, curta, dizendo se veio da foto ou da planta"}.';
+      const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, signal: AbortSignal.timeout(60000), body: jsonLimpo({ model: modeloIA(), max_tokens: 600, system: sis, messages: [{ role: 'user', content: blocos.concat([{ type: 'text', text: 'Imóvel: ' + pasta + '\nPerguntas do cliente:\n- ' + perguntas.join('\n- ') }]) }] }) });
+      if (r.ok) {
+        const j = await r.json(); if (j.usage) registrarUso(j.usage, j.model || modeloIA());
+        const t = (j.content || []).filter(b => b.type === 'text').map(b => b.text).join(''), m = /\{[^]*\}/.exec(t);
+        let o = null; try { o = m ? JSON.parse(m[0]) : null; } catch (e) { }
+        if (o && o.responde === true && String(o.resposta || '').trim().length >= 3) resposta = String(o.resposta).trim().slice(0, 400);
+      } else log('captador: conferência de foto e planta falhou', r.status);
+    }
+  } catch (e) { log('captador: conferência de foto e planta falhou', e.message); }
+  E.conferidas[chave] = { em: agora, resposta };
+  { const ks = Object.keys(E.conferidas); if (ks.length > 200) for (const k of ks.sort((a, b) => (E.conferidas[a].em || 0) - (E.conferidas[b].em || 0)).slice(0, ks.length - 200)) delete E.conferidas[k]; }
+  salvarEstado();
+  return resposta;
+}
 async function capPerguntar(p, agora) {   // devolve { http, corpo }
   p = p || {}; agora = agora || Date.now();
   const E = capEstado(), ref = String(p.ref || '').replace(/\D/g, ''), cod = String(p.captador || '').replace(/\D/g, '');
@@ -2974,6 +3055,16 @@ async function capPerguntar(p, agora) {   // devolve { http, corpo }
   }
   const genero = visita ? (p.genero === 'f' || p.genero === 'm' ? p.genero : capGenero(cli0.nome)) : '';
   const texto = visita ? capTextoVisita(nomeIm, ref, q, genero) : capTexto(nomeIm, ref, perguntas);
+  if (!visita && !p.forcar) {   // 17/12/2026: o que a foto ou a planta já mostra não vai ao captador
+    const viu = await capConfereMidia(E, ref, pasta, perguntas, agora);
+    if (viu && viu.rodando) return nao('conferindo as fotos e a planta deste imóvel antes de perguntar: chame de novo daqui a 1 minuto');
+    if (viu) {
+      const L = (E.sabido[ref] = E.sabido[ref] || []), perg = perguntas.join(' ');
+      if (!L.some(x => x.pergunta === perg)) { L.push({ pergunta: perg, resposta: viu, em: agora, captador: 'foto/planta (servidor)' }); if (L.length > 20) L.splice(0, L.length - 20); salvarEstado(); }
+      log('captador: não perguntei, a foto ou a planta já responde', 'ref ' + ref);
+      return nao('não perguntei ao captador: a foto ou a planta do imóvel já responde', { resposta: viu, sabido: (E.sabido[ref] || []).slice(-8), dica: 'responda o cliente com isso (releia a conversa antes); se mesmo assim precisar do captador, chame de novo com "forcar": true' });
+    }
+  }
   if (p.simular) return { http: 200, corpo: { ok: true, simulado: true, texto, para: { nome: cap.nome, final: tel.slice(-4), origem: cap.origem || 'loft' }, imovel: nomeIm, horario: capHorario(agora), sabido: sab } };
   if (!capHorario(agora)) return nao('fora do horário: pergunta a captador só de segunda a sexta das 9h às 18h e sábado das 9h às 12h', { sabido: sab });
   const hoje = capDiaSP(agora);
@@ -3832,6 +3923,7 @@ async function claudeCom(modelo, system, messages, ferramentas, quem) {
       estado.cache1h = false; salvarEstado(); log('cache de 1 hora recusado pela API; voltando ao de 5 minutos');
       system = system.map(b => b && b.cache_control && b.cache_control.ttl ? Object.assign({}, b, { cache_control: { type: 'ephemeral' } }) : b); tentativa--; continue;
     }
+    if ((r.status === 400 || r.status === 413) && (r.status === 413 || /pdf|document/i.test(corpo)) && temDocsIA(messages)) { messages = semDocsIA(messages); log('a API recusou o PDF da planta; segue sem ele', r.status); tentativa--; continue; }   // 17/12/2026
     if (![429, 500, 502, 503, 529].includes(r.status)) throw new Error('API ' + r.status);
     await new Promise(res => setTimeout(res, 4000 * (tentativa + 1)));
   }
