@@ -2133,6 +2133,34 @@ function ajustesVoz(cfg, modelo) {   // só manda o que cada modelo aceita (no v
   }
   return v;
 }
+// 18/12/2026 (Djhonata): no site da ElevenLabs a voz profissional dele (Eleven v4, estabilidade 0,99, similaridade 100%, idioma português)
+// com "Adicionar tag automaticamente" ficou muito melhor que o áudio da Bia (multilingual v2, sem tags: pausas fora do lugar e o nome lido errado).
+// tagsVoz faz o mesmo aqui: o modelo de apoio só acrescenta tags de expressão em inglês entre colchetes, sem mudar nenhuma palavra.
+// Se a resposta mudar o texto, usar tag fora da lista, passar do limite ou demorar, o áudio vai sem tags (nunca trava o envio).
+const TAGS_VOZ = ['warm', 'friendly', 'cheerful', 'happy', 'excited', 'enthusiastic', 'calm', 'reassuring', 'thoughtful', 'curious', 'confident', 'helpful', 'inviting', 'gentle', 'sincere', 'relaxed', 'playful', 'empathetic', 'serious', 'smiling', 'short pause', 'pause', 'long pause', 'chuckles', 'light chuckle', 'soft chuckle', 'clears throat'];
+const SOM_VOZ = ['chuckles', 'light chuckle', 'soft chuckle', 'clears throat'];
+const tagsCache = new Map();
+const tagVozOk = (x) => TAGS_VOZ.includes(String(x).trim().toLowerCase());
+function semTagsVoz(t) { return String(t || '').replace(/\[([^\[\]]{1,40})\]/g, (m, x) => tagVozOk(x) ? ' ' : m).replace(/\s+/g, ' ').trim(); }
+async function tagsVoz(texto) {
+  const base = String(texto || '').replace(/\s+/g, ' ').trim();
+  if (!API_KEY || base.length < 40) return base;
+  if (tagsCache.has(base)) return tagsCache.get(base);
+  const sys = 'Você prepara a fala para a voz Eleven v4 da ElevenLabs, como o botão "Adicionar tag automaticamente" do site deles. A fala é um áudio de WhatsApp de um corretor de imóveis de Joinville (português do Brasil) para um cliente.\n' +
+    'Devolva a MESMA fala, letra por letra, e só acrescente tags de expressão em inglês entre colchetes. Não mude, não tire e não acrescente nenhuma palavra, número, pontuação ou acento.\n' +
+    'Tags permitidas: ' + TAGS_VOZ.map(t => '[' + t + ']').join(' ') + '.\n' +
+    'Uma tag no começo e depois uma onde o tom muda, no máximo uma a cada 120 caracteres. Tom de corretor simpático, seguro e tranquilo: alegre no cumprimento, calmo e seguro ao falar de valores, banco e financiamento, convidativo no convite para a visita. ' +
+    'Som ([chuckles], [light chuckle], [soft chuckle] ou [clears throat]) no máximo um no áudio inteiro e só em momento leve, nunca falando de dinheiro, problema, desistência ou atraso. Use [short pause] para dar respiro entre ideias.\n' +
+    'Responda só com a fala com as tags, sem aspas e sem explicação.';
+  try {
+    const out = String(await Promise.race([claudeTextoCom(MODELO_APOIO, sys, base, 2000), new Promise((_, rej) => setTimeout(() => rej(new Error('demorou mais de 15 s')), 15000))]) || '').replace(/\s+/g, ' ').trim();
+    const tags = (out.match(/\[([^\[\]]{1,40})\]/g) || []).map(t => t.slice(1, -1));
+    const sons = tags.filter(t => SOM_VOZ.includes(t.trim().toLowerCase())).length;
+    if (!tags.length || semTagsVoz(out) !== base || !tags.every(tagVozOk) || sons > 1 || tags.length > Math.max(2, Math.ceil(base.length / 100))) { log('tags da voz: resposta fora do combinado, o áudio vai sem tags'); return base; }
+    tagsCache.set(base, out); if (tagsCache.size > 200) tagsCache.delete(tagsCache.keys().next().value);
+    return out;
+  } catch (e) { log('tags da voz:', e.message, '(o áudio vai sem tags)'); return base; }
+}
 // números por extenso (a voz lê "380.000" melhor como "trezentos e oitenta mil")
 const UNI_EXT = ['zero', 'um', 'dois', 'três', 'quatro', 'cinco', 'seis', 'sete', 'oito', 'nove', 'dez', 'onze', 'doze', 'treze', 'catorze', 'quinze', 'dezesseis', 'dezessete', 'dezoito', 'dezenove'];
 const DEZ_EXT = ['', '', 'vinte', 'trinta', 'quarenta', 'cinquenta', 'sessenta', 'setenta', 'oitenta', 'noventa'];
@@ -2193,29 +2221,37 @@ async function falar(texto, ajustes) {   // ajustes: { voz, modelo, stability, s
   if (!limpo) throw new Error('texto vazio');
   // 15/12/2026 (Djhonata): o modelo da voz profissional lê "Djhonata" errado; nomeFala troca o nome só no texto que vai para a voz (a conversa guarda o texto original)
   const falaTts = cfg.nomeFala ? limpo.replace(/\bDjh?onata\b/gi, String(cfg.nomeFala).trim()) : limpo;
-  let erro = '';
+  let erro = '', falaTag = null;   // falaTag: a mesma fala com tags de expressão (só Eleven v3/v4), feita uma vez só
   for (const modelo of [...new Set([cfg.modelo || ELEVEN_MODELO, 'eleven_v3', 'eleven_multilingual_v2'])]) {
     let trocarModelo = false;
-    const corpo = { text: cfg.tag && /^eleven_v[34]/.test(modelo) ? String(cfg.tag).trim() + ' ' + falaTts : falaTts, model_id: modelo };
+    const v34 = /^eleven_v[34]/.test(modelo);
+    if (v34 && cfg.tagsAuto && falaTag === null) falaTag = await tagsVoz(falaTts);
+    const comTags = v34 && cfg.tagsAuto && falaTag && falaTag !== falaTts;
+    const textoModelo = v34 ? (comTags ? falaTag : falaTts) : semTagsVoz(falaTts);   // modelo sem tags não lê "[cheerful]" em voz alta
+    const corpo = { text: cfg.tag && v34 && !comTags ? String(cfg.tag).trim() + ' ' + textoModelo : textoModelo, model_id: modelo };
     const vs = ajustesVoz(cfg, modelo); if (Object.keys(vs).length) corpo.voice_settings = vs;
-    for (const fmt of ['opus_48000_64', 'mp3_44100_128']) {
+    if (cfg.idioma && /^[a-z]{2,3}$/i.test(String(cfg.idioma)) && /^eleven_(v[34]|turbo_v2_5|flash_v2_5)/.test(modelo)) corpo.language_code = String(cfg.idioma).toLowerCase();   // 18/12: o site usa "Português" fixo
+    const fmts = ['opus_48000_64', 'mp3_44100_128'];
+    for (let fi = 0; fi < fmts.length; fi++) {
+      const fmt = fmts[fi];
       let r;
       try { r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(cfg.voz || ELEVEN_VOZ)}?output_format=${fmt}`, { method: 'POST', headers: { 'xi-api-key': ELEVEN_KEY, 'content-type': 'application/json' }, body: JSON.stringify(corpo) }); }
       catch (e) { throw new Error('ElevenLabs fora do ar: ' + e.message); }
       if (r.ok) {
         const buf = Buffer.from(await r.arrayBuffer());
-        voz.modelo = modelo; voz.formato = fmt;
+        voz.modelo = modelo; voz.formato = fmt; voz.tags = comTags ? (corpo.text.match(/\[[^\[\]]{1,40}\]/g) || []).length : 0; voz.idioma = corpo.language_code || '';
         // 15/12/2026 (Djhonata): a voz profissional já aprendeu o som dos áudios dele (celular, sala); com cru: true ela vai sem o filtro de celular e sem o fundo, igual à amostra que ele aprovou
         const misturado = cfg.cru ? null : await comFundo(buf, cfg.fundo, cfg.ritmo, cfg.jid, cfg.variante, cfg.distancia).catch(() => null);   // voz + barulhinho de ambiente
-        if (misturado) return { buf: misturado, mime: 'audio/ogg; codecs=opus', ptt: true, ext: 'ogg', seg: duracaoOgg(misturado) || estimarSeg(limpo), modelo, fala: limpo };
-        if (buf.slice(0, 4).toString('latin1') === 'OggS') return { buf, mime: 'audio/ogg; codecs=opus', ptt: true, ext: 'ogg', seg: duracaoOgg(buf) || estimarSeg(limpo), modelo, fala: limpo };
+        if (misturado) return { buf: misturado, mime: 'audio/ogg; codecs=opus', ptt: true, ext: 'ogg', seg: duracaoOgg(misturado) || estimarSeg(limpo), modelo, fala: limpo, falaVoz: corpo.text };
+        if (buf.slice(0, 4).toString('latin1') === 'OggS') return { buf, mime: 'audio/ogg; codecs=opus', ptt: true, ext: 'ogg', seg: duracaoOgg(buf) || estimarSeg(limpo), modelo, fala: limpo, falaVoz: corpo.text };
         const ogg = paraOgg(buf);
-        if (ogg) return { buf: ogg, mime: 'audio/ogg; codecs=opus', ptt: true, ext: 'ogg', seg: duracaoOgg(ogg) || estimarSeg(limpo), modelo, fala: limpo };
-        if (fmt.startsWith('mp3')) return { buf, mime: 'audio/mpeg', ptt: false, ext: 'mp3', seg: estimarSeg(limpo), modelo, fala: limpo };
+        if (ogg) return { buf: ogg, mime: 'audio/ogg; codecs=opus', ptt: true, ext: 'ogg', seg: duracaoOgg(ogg) || estimarSeg(limpo), modelo, fala: limpo, falaVoz: corpo.text };
+        if (fmt.startsWith('mp3')) return { buf, mime: 'audio/mpeg', ptt: false, ext: 'mp3', seg: estimarSeg(limpo), modelo, fala: limpo, falaVoz: corpo.text };
         continue;   // o opus veio num formato inesperado: tenta mp3
       }
       const t = (await r.text()).slice(0, 300); erro = 'ElevenLabs ' + r.status + ' ' + t;
       if (r.status === 401 || r.status === 403 || r.status === 429 || /quota|credit|limit/i.test(t)) throw new Error(erro);
+      if (corpo.language_code && r.status >= 400 && r.status < 500 && /language/i.test(t)) { log('voz: o modelo', modelo, 'recusou o idioma; tenta sem ele'); delete corpo.language_code; fi--; continue; }
       if (/output_format|format/i.test(t) && fmt.startsWith('opus')) continue;   // formato não liberado no plano: tenta mp3
       trocarModelo = true; break;                                                // modelo (ou ajuste) não aceito: tenta o próximo
     }
@@ -2251,7 +2287,7 @@ async function testarVoz(fala, versoes) {
   const dono = DONO + '@s.whatsapp.net', res = [];
   try {
     const letras = versoes.map(v => v.nome);
-    await enviarTexto(dono, `🎧 Teste de voz da assistente: o mesmo áudio em ${versoes.length} jeitos. Ouça e me diga qual ficou mais parecido com você (${letras.length > 1 ? letras.slice(0, -1).join(', ') + ' ou ' : ''}${letras[letras.length - 1]}).`, 'aviso');
+    await enviarTexto(dono, versoes.length === 1 ? `🎧 Teste de voz da assistente${versoes[0].desc ? ' (' + versoes[0].desc + ')' : ''}. Ouça e me diga se ficou bom.` : `🎧 Teste de voz da assistente: o mesmo áudio em ${versoes.length} jeitos. Ouça e me diga qual ficou mais parecido com você (${letras.length > 1 ? letras.slice(0, -1).join(', ') + ' ou ' : ''}${letras[letras.length - 1]}).`, 'aviso');
     for (const v of versoes) {
       try {
         const a = await falar(fala, Object.assign({ voz: ELEVEN_VOZ, tag: '', stability: null, similarity: null, style: null, speed: null, boost: null }, v));   // cada versão só com os ajustes dela
@@ -6879,16 +6915,16 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           let p = {}; try { p = JSON.parse(String(b.texto || '{}')); } catch (e) { }
           // 15/12/2026: aceita também o jeito da voz (voz, modelo, ajustes, cru, nomeFala) para testar antes de trocar a voz que vai para os clientes
           const ajA = { fundo: ['dia', 'noite'].includes(p.tipo) ? p.tipo : undefined, ritmo: p.ritmo, variante: p.variante, distancia: p.distancia };
-          for (const k of ['modelo', 'stability', 'similarity', 'style', 'speed', 'boost', 'tag', 'cru', 'nomeFala']) if (p[k] !== undefined) ajA[k] = p[k];
+          for (const k of ['modelo', 'stability', 'similarity', 'style', 'speed', 'boost', 'tag', 'cru', 'nomeFala', 'idioma', 'tagsAuto']) if (p[k] !== undefined) ajA[k] = p[k];
           if (/^[A-Za-z0-9]{10,40}$/.test(String(p.voz || ''))) ajA.voz = p.voz;
-          try { const r = await falar(String(p.fala || 'Oi, tudo bem? Aqui é o Djhonata, da Euro.').slice(0, 600), ajA); return json(res, { ok: true, seg: r.seg, fundo: (ajA.cru !== undefined ? ajA.cru : vozCfg().cru) ? 'sem fundo (cru)' : voz.fundo, modelo: r.modelo, b64: r.buf.toString('base64') }); }
+          try { const r = await falar(String(p.fala || 'Oi, tudo bem? Aqui é o Djhonata, da Euro.').slice(0, 600), ajA); return json(res, { ok: true, seg: r.seg, fundo: (ajA.cru !== undefined ? ajA.cru : vozCfg().cru) ? 'sem fundo (cru)' : voz.fundo, modelo: r.modelo, idioma: voz.idioma, tags: voz.tags, falaVoz: r.falaVoz, b64: r.buf.toString('base64') }); }
           catch (e) { return json(res, { erro: e.message }, 500); }
         } else if (ac === 'voz_config') {   // salva o jeito da voz (texto = JSON com voz, modelo, stability, similarity, style, speed, boost, tag) ou 'padrao'
           const tx = String(b.texto || '').trim();
           if (tx === 'padrao') delete estado.vozCfg;
           else {
             let p; try { p = JSON.parse(tx); } catch (e) { return json(res, { erro: 'dados inválidos' }, 400); }
-            const campos = ['voz', 'modelo', 'stability', 'similarity', 'style', 'speed', 'boost', 'tag', 'ritmo', 'cru', 'nomeFala'];
+            const campos = ['voz', 'modelo', 'stability', 'similarity', 'style', 'speed', 'boost', 'tag', 'ritmo', 'cru', 'nomeFala', 'idioma', 'tagsAuto'];
             estado.vozCfg = Object.assign({}, estado.vozCfg || {}, Object.fromEntries(Object.entries(p || {}).filter(([k]) => campos.includes(k))));
           }
           salvarEstado(); log('jeito da voz:', JSON.stringify(vozCfg()));
