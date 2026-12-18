@@ -2527,7 +2527,7 @@ const RV_ABRE = /^(\s*)(?:entendi|entendo|compreendo|faz sentido(?: sim)?|certo,
 const RV_OI = /^(\s*)(?:oi+|ol[áa]|opa|bom dia|boa tarde|boa noite)(?:,?\s+\p{Lu}[\p{L}]{1,20})?\s*[!,.]+\s*(?:tudo bem\??(?:,?\s*e (?:contigo|com voc[eê]|voc[eê]|tu)\??)?\s*)?/iu;   // 27/11/2026: não deixa sobrar ", e contigo?" no começo (caso Gabriel)
 // 27/11/2026: correção anunciada sai também da mensagem que leva a simulação (📋), que o revisor não mexe (caso Magda)
 function tiraCorrecao(x) { return String(x).replace(/(^|[.!?]\s+|\n\s*)(\p{Lu}[\p{L}]{1,20}(?: \p{Lu}[\p{L}]{1,20}){0,2},\s*)?(?:e\s+)?(?:corrigindo(?: (?:o que|a conta que) (?:eu )?te (?:passei|falei|disse|mandei)(?: antes)?)?\s*[:,]\s*|(?:uma|só uma|e uma) corre[cç][aã]o(?: minha)?\s*[:,]\s*|pensando melhor\s*[:,]\s*)(\p{L})/giu, (m, a, n, l) => a + (n || '') + (n ? l : l.toUpperCase())).replace(/,\s*(?:e\s+)?n[ãa]o (?:de )?[^,.!?\n]{1,30} como (?:eu )?(?:te )?(?:tinha )?(?:falei|disse|passei|mandei)(?: antes)?/giu, ''); }
-function revisorFixo(t, jaConversando) {   // consertos que não precisam da IA; devolve { texto, feitos }
+function revisorFixo(t, jaConversando, despedida) {   // consertos que não precisam da IA; devolve { texto, feitos }
   const feitos = [];
   const emPartes = (fn) => { t = t.replace(/(\[\[tts:)([\s\S]*?)(\]\])/g, (m, a, meio, z) => a + fn(meio) + z); if (!/^\s*\[\[tts:/.test(t)) t = fn(t); };
   const tira = (re, nome) => emPartes((x) => { const y = x.replace(re, '$1'); if (y !== x && y.trim().length >= 8) { if (!feitos.includes(nome)) feitos.push(nome); return RV_MAIUSC(y); } return x; });
@@ -2548,7 +2548,7 @@ function revisorFixo(t, jaConversando) {   // consertos que não precisam da IA;
     y = y.replace(/(?<!pr[oó]pri[oa] )\b(?:o )?Djhonata (?:j[aá] )?(te |lhe )?(mostra|explica|responde|retorna|liga|chama|passa|confirma|manda|fala|atende|v[eê])(?!\p{L})/giu, (m, te, v) => { marca('terceira pessoa'); return 'eu ' + (te ? 'te ' : '') + (CONJ[semAcento(v).toLowerCase()] || v); });
     y = y.replace(/(?<!pr[oó]pri[oa] )\b(?:o )?Djhonata vai (te |lhe )?/giu, (m, te) => { marca('terceira pessoa'); return 'eu vou ' + (te ? 'te ' : ''); });
     const semChamar = y.replace(/(?:[^.!?\n✅]|\.(?=\d))*(?:(?<!\p{L})[eé] s[oó] (?:me )?(?:chamar|falar|avisar|mandar mensagem)\b|\bqualquer coisa,? (?:(?<!\p{L})[eé] s[oó] )?me (?:fala|chama|avisa|manda mensagem)(?: aqui| por aqui)?(?!\p{L}))(?:[^.!?\n]|\.(?=\d))*(?:[.!?](?!\d))*[ \t]*/giu, '');   /* 10/12/2026 (Igor, programador): ponto do milhar (R$ 48.600) não é fim de frase */
-    if (semChamar !== y && semChamar.trim().length >= 8) { y = semChamar.trimEnd(); marca('"é só me chamar"'); }
+    if (!despedida && semChamar !== y && semChamar.trim().length >= 8) {   /* 18/12/2026 (Igor, programador): na despedida de quem desistiu, adiou ou comprou com outro o "é só me chamar" é permitido (regra do Djhonata de 25/11/2026; caso Zaide) */ y = semChamar.trimEnd(); marca('"é só me chamar"'); }
     return y !== x ? RV_MAIUSC(y) : x; });
   return { texto: t, feitos };
 }
@@ -2793,7 +2793,9 @@ async function revisarSaida(f, t) {
     if (/📋/.test(t)) return t;
     t = tiraEco(f, t);
     const ja = jaFalouCom(f.jid), conversando = !!(ja && Date.now() - (ja.ts || 0) < 6 * 3600e3);
-    const r = revisorFixo(t, conversando); let novo = r.texto; const feitos = r.feitos.slice();
+    // 18/12/2026 (Igor, programador): caso Zaide (18/12 13:45): "Vamos aguardar um tempo": quem desistiu, adiou ou comprou com outro pode ouvir "é só me chamar"
+    let despedida = false; try { const fl = semAcento(falaRecenteCliente(f.jid)).toLowerCase(); despedida = ((estado.pausas || {})[f.jid] || 0) > Date.now() + 90 * 864e5 || comprouComOutro(fl) || /\b(?:vou|vamos|vamo|prefiro|preferimos|melhor) (?:aguardar|esperar|deixar (?:pra|para) (?:depois|mais (?:pra|para) frente))\b|\bdesist\w*|\b(?:nao|n) (?:tenho|temos) mais interesse\b|\b(?:mais (?:pra|para) frente|por enquanto nao|adiar|adiamos|adiei)\b|\b(?:comprei|compramos|fechei|fechamos) (?:com|em|um|uma|outr)/.test(fl); } catch (e) { }
+    const r = revisorFixo(t, conversando, despedida); let novo = r.texto; const feitos = r.feitos.slice();
     if (rvPerguntas(novo) >= 2) {
       try {
         const sis = 'Você revisa uma mensagem de WhatsApp escrita por um corretor de imóveis para um cliente. Reescreva a mensagem mantendo o mesmo conteúdo, o mesmo tom, as mesmas palavras sempre que possível e todas as marcações exatamente como estão ([[tts:...]], linhas com ---, links, emojis, quebras de linha). A única mudança: ela tem de terminar com UMA única pergunta, a que mais faz a conversa andar (normalmente a última). As outras perguntas saem ou viram uma afirmação curta. Não acrescente informação, não explique nada e não use aspas. Responda só com a mensagem reescrita.';
@@ -4222,6 +4224,8 @@ async function responder(f) {
         if (!f.dono && !f.rotina && !saida.length && ((lerEsp(f.jid).filter(m => m.autor === 'cliente').pop() || {}).ts || 0) > iniResp) { log('resposta adiada: o cliente escreveu enquanto ela pensava', f.telefone || f.jid); return; }
         let tSai = await revisarSaida(f, tirarMarcacao(t));   // 26/11/2026: tira pedaço de código que a IA às vezes deixa no texto
         if (!saida.length) tSai = audioNatural(f, ctx, tSai);   // 08/12/2026: mais áudio, do jeito natural
+        // 18/12/2026 (Igor, programador): caso Zaide (18/12 13:45): a despedida saiu 2 vezes igual na mesma resposta (antes e depois de registrar a desistência). Texto igual ao que já saiu nesta resposta não sai de novo
+        { const nrm = (x) => semAcento(String(x || '')).toLowerCase().replace(/\[\[tts:|\]\]/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim(); const nT = nrm(tSai); if (nT && saida.some(x => nrm(x) === nT)) { log('resposta igual à que já saiu nesta resposta: descartada', f.telefone || f.jid, String(tSai).slice(0, 60)); continue; } }
         saida.push(...await enviarSaida(f.jid, tSai, 'ia', f.extra));
         if (mandaEndDepois) { try { await dorme(1200); if (await enviarTexto(f.jid, ENDERECO_ESCRITORIO, 'ia', f.extra)) { saida.push(ENDERECO_ESCRITORIO); log('disse que mandou o endereço sem mandar: mandei agora', f.telefone || f.jid); } } catch (e) { log('endereço dito e não mandado: falhou', e.message); } }
       } else if (bloco.type === 'tool_use') {
