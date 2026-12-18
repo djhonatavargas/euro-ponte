@@ -736,6 +736,8 @@ function textoRecenteCliente(jid) {   // o que o cliente mandou desde a última 
 const EH_PROJETO = /\.pdf$|(projeto|planta)[^\\/]*\.(jpe?g|png|webp)$/i;
 // 16/12/2026 (Igor, programador): resposta que diz que já mandou o projeto/planta/PDF (caso final 6279)
 const RE_DISSE_MANDEI_PROJ = /\b(?:te |j[áa] |acabei de )?(?:mandei|enviei)\b[^.?!\n]{0,80}\b(?:projetos?|plantas?|pdf|arquivos?)\b|\b(?:projetos?|plantas?|pdf|arquivos?)\b[^.?!\n]{0,60}\b(?:mandei|enviei)\b/i;
+// 18/12/2026 (Igor, programador): caso final 3248 (17/12 18:13): a Bia disse em áudio "te mandei o endereço certo com a localização aí embaixo" e nada saiu. Resposta que diz que mandou o endereço/localização do escritório
+const RE_DISSE_MANDEI_END = /\b(?:mandei|enviei|mando|envio|segue)\b[^.?!\n]{0,60}\b(?:endere[çc]o|localiza[çc][ãa]o|pin|mapa)\b|\b(?:endere[çc]o|localiza[çc][ãa]o)\b[^.?!\n]{0,60}\b(?:a[ií] embaixo|abaixo|mandei|enviei)\b/i;
 function projetosDaPasta(p) { try { return fs.readdirSync(path.join(CATALOGO, p)).filter(f => EH_PROJETO.test(f)).map(f => `${p}/${f}`); } catch (e) { return []; } }
 // 12/12/2026 (check-up do Djhonata, caso Rosane): "Quer ver a planta dele?" -> "SIM" não contava como pedido: o projeto era barrado e a resposta virava outra pergunta.
 // Agora o sim curto a uma oferta nossa de planta, projeto ou fotos vale como pedido.
@@ -4120,6 +4122,9 @@ async function responder(f) {
         if (!f.dono) { try { const cmds = comandosEscritos(t); if (cmds.lista.length || cmds.texto !== t) { t = cmds.texto; for (const cam of cmds.lista.slice(0, 2)) { const rA = await executar('enviar_arquivo', { caminho: cam, legenda: legendaDaOferta(cam) }, ctx); if (ctx.notas.length) saida.push(ctx.notas.pop()); log('comando escrito virou envio de verdade', f.telefone || f.jid, cam.slice(0, 90), String(rA).slice(0, 80)); } } } catch (e) { log('comando escrito: falhou', e.message); } }
         // 16/12/2026 (Igor, programador): caso final 6279 (ref 665): a Bia disse "o projeto, que já te mandei aí em PDF" sem ter mandado arquivo nenhum. Se a resposta diz que mandou o projeto/planta/PDF e nada de projeto saiu nesta conversa, o servidor manda o projeto da pasta do imóvel antes do texto (só quando dá para saber qual: um arquivo só, ou o nome dele citado)
         if (!f.dono && !f.rotina && t && RE_DISSE_MANDEI_PROJ.test(t)) { try { const jaFoi = lerEsp(f.jid).some(m => m.autor !== 'cliente' && EH_PROJETO.test(String(m.arquivo || '').split('?')[0])); if (!jaFoi) { const im = imovelDaConversa(f.jid), projs = im ? projetosDaPasta(im.pasta) : [], tl = semAcento(t).toLowerCase(); const esc = projs.length === 1 ? projs : projs.filter(c => tl.includes(semAcento(path.basename(c).replace(/\.\w+$/, '')).toLowerCase())); if (esc.length >= 1 && esc.length <= 4) { for (const c of esc) { const rP = await enviarArquivo(f.jid, c, '', 'ia'); log('disse que mandou o projeto sem mandar: mandei agora', f.telefone || f.jid, c.slice(0, 90), String(rP).slice(0, 60)); await dorme(1200); } anotar(f.jid, 'assistant', `(o servidor enviou o projeto: ${esc.map(c => path.basename(c)).join(', ')})`); } else log('disse que mandou o projeto sem mandar (não achei qual projeto mandar)', f.telefone || f.jid, (im && im.pasta) || '', projs.length); } } catch (e) { log('projeto dito e não mandado: falhou', e.message); } }
+        // 18/12/2026 (Igor, programador): caso final 3248: disse que mandou o endereço/localização do escritório sem mandar. Se o assunto é o escritório e o endereço não saiu nos últimos 10 min, o servidor manda o endereço com o link logo depois do texto
+        let mandaEndDepois = false;
+        if (!f.dono && !f.rotina && t && RE_DISSE_MANDEI_END.test(t)) { try { if (/dona francisca|escrit[óo]rio|1222|sagua[çc]u/i.test(t + ' ' + textoRecenteCliente(f.jid)) && !mandouHaPouco(f.jid, m => ehEnderecoEscritorio(m.texto), 10 * 60e3)) mandaEndDepois = true; } catch (e) { log('endereço dito e não mandado: falhou', e.message); } }
         if (t) textosIA.push(t.slice(0, 200));
         if (!t || /^NO_REPLY\b/.test(t) || /^nada a fazer\W*$/i.test(t)) continue;
         if (segura3p || seguraInv) continue;
@@ -4133,6 +4138,7 @@ async function responder(f) {
         let tSai = await revisarSaida(f, tirarMarcacao(t));   // 26/11/2026: tira pedaço de código que a IA às vezes deixa no texto
         if (!saida.length) tSai = audioNatural(f, ctx, tSai);   // 08/12/2026: mais áudio, do jeito natural
         saida.push(...await enviarSaida(f.jid, tSai, 'ia', f.extra));
+        if (mandaEndDepois) { try { await dorme(1200); if (await enviarTexto(f.jid, ENDERECO_ESCRITORIO, 'ia', f.extra)) { saida.push(ENDERECO_ESCRITORIO); log('disse que mandou o endereço sem mandar: mandei agora', f.telefone || f.jid); } } catch (e) { log('endereço dito e não mandado: falhou', e.message); } }
       } else if (bloco.type === 'tool_use') {
         usouFerramenta = true;
         const r = await executar(bloco.name, bloco.input || {}, ctx);
