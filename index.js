@@ -1403,7 +1403,7 @@ async function executar(nome, entrada, ctx) {
       catch (e) { log('agenda: não marcou', e.message); return falhou; }
       if (!/^ok/i.test(resp)) return `Esse horário acabou de ser ocupado. ${livres.filter(x => x !== h).length ? `Ainda livres em ${diaTxt(data)}: ${livres.filter(x => x !== h).map(hh).join(', ')}.` : `Próximos livres: ${proximos(data, 3)}.`} Ofereça esses ao cliente.` + segue;
       const trocou = !!minha && minha !== pedida;
-      guardarVisita(ctx.jid, data, hh(h), 'assistente', local);
+      guardarVisita(ctx.jid, data, hh(h), 'assistente', local, nomeCli);
       const chaveCap = local ? await capVisitaAuto({ jid: ctx.jid, t8: tel.slice(-8), nome: nomeCli, local, quando: { data, hora: hh(h) } }) : false;   // 17/12/2026 (Djhonata): visita no imóvel de outro corretor: pede a chave ao captador
       const dizLocal = chaveCap ? '; diga que está marcado e que você só vai confirmar a chave com o corretor responsável e já avisa (ainda NÃO diga que encontra ele lá)' : '; diga que o Djhonata encontra ele lá';
       if (estado.visitasDesmarcadas && ctx.jid) delete estado.visitasDesmarcadas[ctx.jid];   // 17/12/2026 (Igor, programador): marcou de novo: o CRM volta a valer
@@ -1431,7 +1431,7 @@ async function executar(nome, entrada, ctx) {
         if (ctx.crmReg.j.has(kJ) || (ctx.crmReg.n[stF] || 0) >= 2) { log('registrar_crm repetido na mesma resposta: ignorado', ctx.telefone || ctx.jid, stF); return 'Já registrado nesta resposta. Não chame registrar_crm de novo; se ainda não respondeu ao cliente, escreva a mensagem agora.'; }
         ctx.crmReg.j.add(kJ); ctx.crmReg.n[stF] = (ctx.crmReg.n[stF] || 0) + 1; }
       const st = String(entrada.novoStatus || '').toLowerCase();
-      if (st === 'visita_marcada' && entrada.data) { guardarVisita(ctx.jid, String(entrada.data), String(entrada.hora || ''), 'assistente'); if (estado.visitasDesmarcadas && ctx.jid) delete estado.visitasDesmarcadas[ctx.jid]; }   // 17/12/2026 (Igor, programador): marcou de novo: o CRM volta a valer
+      if (st === 'visita_marcada' && entrada.data) { guardarVisita(ctx.jid, String(entrada.data), String(entrada.hora || ''), 'assistente', '', entrada.nomeReal); if (estado.visitasDesmarcadas && ctx.jid) delete estado.visitasDesmarcadas[ctx.jid]; }   // 17/12/2026 (Igor, programador): marcou de novo: o CRM volta a valer
       // 17/12/2026 (Igor, programador): caso Susana 17/12: a Bia desmarcou às 09:00, mas o card do CRM seguiu com a data (19/12 14h) e às 09:40 o mapa do CRM guardou a visita de novo para os lembretes.
       // Guarda o horário que a assistente desmarcou: o CRM só volta a ligar lembrete dessa conversa se mandar OUTRO horário (ou se a visita for marcada de novo pela agenda).
       if (['remarcar', 'sem_interesse', 'sem_perfil', 'pausado', 'desistiu', 'negociacao'].includes(st) && ctx.jid && estado.visitas && estado.visitas[ctx.jid] && !(estado.teste && estado.teste.ativo)) { estado.visitasDesmarcadas = estado.visitasDesmarcadas || {}; estado.visitasDesmarcadas[ctx.jid] = { q: estado.visitas[ctx.jid].q, em: Date.now() }; }
@@ -1573,13 +1573,14 @@ async function agendaRodar() {
         if (a.erro) r.motivo = a.erro;
         else {
           r.antes = a.antes; if (a.troca) r.troca = a.troca;
-          if (agendaMesmo(a.antes, it.nome)) r.motivo = 'já salvo com esse nome';
+          if (!it.auto && agendaMesmo(a.antes, it.nome)) r.motivo = 'já salvo com esse nome';   // na visita o nome igual pode ser só o do perfil: quem decide é contatoDaVisita
           else if (agendaPadrao(a.antes) && !it.forcar) r.motivo = 'já salvo no padrão';
           else if (it.simular) r.motivo = 'simulado: salvaria';
           else {
             await sock.addOrEditContact(a.pn, { fullName: it.nome, firstName: it.nome, lidJid: a.lid || undefined, saveOnPrimaryAddressbook: true });
             contatos[a.pn] = it.nome; if (a.lid) contatos[a.lid] = it.nome; salvarContatos();
             r.ok = true; errosSeguidos = 0; log('agenda: contato salvo', '…' + r.t4, it.nome);
+            if (it.auto) { (estado.contatosVisita = estado.contatosVisita || {})[String(it.tel)] = it.nome; salvarEstado(); }
           }
         }
       } catch (e) {
@@ -1596,6 +1597,48 @@ function agendaAndamento() {
   return { ok: true, rodando: agendaSalvar.rodando, fila: agendaSalvar.fila.length, inicio: agendaSalvar.inicio, parado: agendaSalvar.parado,
     resumo: { salvos: conta(x => x.ok), jaComEsseNome: conta(x => x.motivo === 'já salvo com esse nome'), jaNoPadrao: conta(x => x.motivo === 'já salvo no padrão'), simulados: conta(x => x.motivo === 'simulado: salvaria'), semWhatsApp: conta(x => x.motivo === 'sem WhatsApp'), erros: conta(x => /^erro|inválido|conferir/.test(x.motivo || '')) },
     feitos: f };
+}
+// 18/12/2026 (Djhonata: "os clientes que marcam visita tem que salvar o nome e sincronizar com o celular"): CONTATO DE QUEM MARCA VISITA
+// Toda visita nova (pela Bia, pelo link da agenda ou pelo CRM) põe o cliente na mesma fila do contato_salvar, com o nome, e o celular salva junto.
+// Não troca nome que o Djhonata já salvou (nome diferente do perfil do WhatsApp) nem o padrão de negócio fechado ("<nomes> - <residencial> - <unidade>").
+function nomeDePessoa(s) {   // o nome limpo, se parece nome de pessoa; senão ''
+  let n = String(s || '').replace(/^[~\s]+/, '').replace(/[^\p{L}\s'.-]/gu, ' ').replace(/\s+/g, ' ').trim();
+  if (n.length < 2 || n.length > 60 || n.split(' ').length > 7 || primeiroNome(n).length < 2) return '';
+  const sa = semAcento(n);
+  if (/^(sem nome|cliente|lead|contato|whatsapp|desconhecido)\b/.test(sa) || /\b(imoveis|imobiliaria|moda|store|loja|agency|oficial|ltda|construtora|vendas|consultoria|corretor|corretora|empresa)\b/.test(sa)) return '';
+  if (n === n.toLowerCase() || n === n.toUpperCase()) n = n.toLowerCase().split(' ').map((w, i) => i && /^(de|da|do|das|dos|e)$/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  return n;
+}
+function perfilDaConversa(jid) {   // nome do perfil do WhatsApp na última mensagem do cliente
+  try { const l = lerEsp(jid); for (let i = l.length - 1; i >= 0 && i >= l.length - 300; i--) if (l[i] && l[i].nome) return String(l[i].nome); } catch (e) { }
+  return String((chats[jid] || {}).nome || '');
+}
+function contatoDaVisita(jid, nomeDado) {
+  try {
+    if (!jid || !jidValido(jid) || jid.endsWith('@g.us') || (estado.teste && estado.teste.ativo)) return;
+    const pn = pnDe(jid); if (!pn || !pn.endsWith('@s.whatsapp.net') || ehDono(pn)) return;
+    const tel = pn.split('@')[0], t4 = tel.slice(-4);
+    const perfil = perfilDaConversa(jid).replace(/^~/, '').trim(), push = nomeDePessoa(perfil), crm = nomeDePessoa(nomeDoCrm(jid)), dado = nomeDePessoa(nomeDado);
+    const base = crm || dado || push;
+    if (!base) { log('agenda: visita sem nome de pessoa, contato não salvo', '…' + t4); return; }
+    let nome = base;   // o nome mais completo da mesma pessoa (o do perfil costuma ter o sobrenome)
+    for (const c of [crm, dado, push]) if (c && primeiroNome(c) === primeiroNome(base) && c.split(' ').length > nome.split(' ').length) nome = c;
+    const salvos = estado.contatosVisita || (estado.contatosVisita = {});
+    if (salvos[tel] && (agendaMesmo(salvos[tel], nome) || salvos[tel] === '(dele)')) return;   // já salvo por aqui ou mantido o dele
+    const antes = String(contatos[pn] || contatos[jid] || '').trim();
+    if (antes && !agendaMesmo(antes, nome) && !agendaMesmo(antes, perfil) && !/^\+?[\d\s()-]+$/.test(antes)) {
+      salvos[tel] = '(dele)'; salvarEstado(); log('agenda: contato da visita já salvo com outro nome, mantive', '…' + t4, antes); return;
+    }
+    if (agendaSalvar.fila.some(x => x.auto && x.tel === tel)) return;
+    agendaSalvar.fila.push({ i: 'visita', tel, nome, simular: false, forcar: false, auto: true });
+    agendaRodar().catch(e => log('agenda', e.message));
+  } catch (e) { log('agenda: contato da visita falhou', e.message); }
+}
+function contatosDasVisitas(motivo) {   // as visitas já marcadas e as dos últimos dias também entram na agenda
+  const js = new Set([...Object.keys(estado.visitas || {}), ...Object.keys(estado.visitasPassadas || {})]);
+  const antes = agendaSalvar.fila.length; for (const j of js) contatoDaVisita(j);
+  log('agenda: contatos das visitas', motivo, (agendaSalvar.fila.length - antes) + ' na fila, de ' + js.size + ' visitas');
+  return { visitas: js.size, naFila: agendaSalvar.fila.length - antes };
 }
 function guardarChat(ch) {
   if (!ch || !jidValido(ch.id || '')) return;
@@ -4362,7 +4405,7 @@ function agendaLivres(ocup, data) {   // horários livres (números em horas: 8.
   const lim = agoraSP().getTime() + AG_ANTECEDENCIA_H * 3600e3;
   return (w === 6 ? AG_SABADO : w === 3 ? AG_SEMANA.filter(h => h < 19) : AG_SEMANA).filter(h => new Date(+m[1], +m[2] - 1, +m[3], Math.floor(h), h % 1 ? 30 : 0).getTime() >= lim && !ocup.has(`${data}T${agHH(h)}`));
 }
-function guardarVisita(jid, data, hora, origem, local) {
+function guardarVisita(jid, data, hora, origem, local, nome) {
   if (!jid || !/^\d{4}-\d{2}-\d{2}$/.test(data || '')) return;
   const h = /^(\d{1,2}):(\d{2})/.exec(hora || ''); const q = data + (h ? 'T' + h[1].padStart(2, '0') + ':' + h[2] : '');
   estado.visitas = estado.visitas || {};
@@ -4371,6 +4414,7 @@ function guardarVisita(jid, data, hora, origem, local) {
   estado.visitas[jid] = { q, origem, criado: Date.now(), enviados: {}, crm: origem === 'crm' };
   if (local) estado.visitas[jid].local = String(local);
   salvarEstado(); log('visita guardada para lembretes', jid, q, origem);
+  contatoDaVisita(jid, nome);   // 18/12/2026 (Djhonata): quem marca visita entra na agenda do celular com o nome
 }
 // 16/11/2026 (Djhonata): cliente que não veio nem avisou. Quando ele move o card para "Remarcar visita" depois da hora da visita,
 // a assistente manda UMA mensagem pedindo para remarcar. A visita que já passou fica guardada 6 dias para isso, porque o CRM
@@ -5174,6 +5218,7 @@ async function iniciarWhatsApp() {
       if (u.connection === 'open') { if (BAILEYS_VERSAO.startsWith('baileys 7')) abriuComV7 = true; conectadoDesde = Date.now(); conectado = true; ultimoQR = null; meuNumero = (s.user && s.user.id || '').split(':')[0]; log('WhatsApp conectado', meuNumero); emitir('estado', estadoPublico());
         // depois que o WhatsApp entregar o que chegou atrasado, confere quem ficou sem resposta (queda, reinício)
         setTimeout(() => { if (sock === s) retomarPendentes('ao conectar').catch(e => log('pendentes', e.message)); }, 45e3); }
+      if (u.connection === 'open' && !global.__contatosVisita) { global.__contatosVisita = true; setTimeout(() => { if (sock === s && conectado) contatosDasVisitas('ao conectar'); }, 150e3); }   // 18/12/2026
       if (u.connection === 'close') {
         conectado = false; ultimoQR = null;
         const code = u.lastDisconnect && u.lastDisconnect.error && u.lastDisconnect.error.output && u.lastDisconnect.error.output.statusCode;
@@ -7455,6 +7500,11 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           }
           agendaRodar().catch(e => log('agenda', e.message));
           return json(res, { ok: true, novos, repetidos, recusados, fila: agendaSalvar.fila.length, simular: p.simular === true });
+        }
+        else if (ac === 'contato_visitas') {   // 18/12/2026: põe na fila o contato de quem tem visita marcada (ou teve nos últimos dias); depois, contato_salvar sem itens mostra o andamento
+          if (!sock || !conectado) return json(res, { erro: 'WhatsApp desconectado' }, 409);
+          if (typeof sock.addOrEditContact !== 'function') return json(res, { erro: 'a versão do WhatsApp do servidor não salva contato' }, 409);
+          return json(res, Object.assign({ ok: true }, contatosDasVisitas('pedido no painel')));
         }
         else if (ac === 'captador_lista') { let p = {}; try { p = JSON.parse(String(b.texto || '').trim() || '{}') || {}; } catch (e) { } return json(res, capLista(p)); }   // sem texto: abertas e recentes; {"id"}: uma pergunta com o que o captador escreveu; {"ref"}: o que já se sabe do imóvel
         else if (ac === 'captador_reagir') { let p = {}; try { p = JSON.parse(String(b.texto || '').trim() || '{}') || {}; } catch (e) { } const r = await capReagir(p); return json(res, r.corpo, r.http); }   // 17/12/2026: {"id"}: 👍 na última mensagem do captador (ele confirmou a visita)
