@@ -4572,6 +4572,23 @@ function conversaParada(jid) {   // última mensagem (sem contar avisos internos
   return ult && ['ia', 'voce'].includes(ult.autor) && ultCli && ult.ts > ultCli ?   // 27/11/2026: mensagem mandada pelo painel/CRM também conta como nossa
     { ultIa: ack || ult.ts, ultCli: ack || ultCli, agenda, jaRetomou: !ack && !!ult.rotina } : null;
 }
+// 18/12/2026 (caso Graciele: o lembrete da véspera caiu junto com o WhatsApp às 11h00 e não saiu mais): o responder só lança erro quando nada saiu,
+// então lembrete (l24, l2, lr) e retorno combinado voltam para a fila e saem na próxima volta das rotinas (a cada 2 min), até 3 tentativas.
+function rotinaDesfazer(it, jid) {
+  try {
+    if (['l24', 'l2', 'lr'].includes(it.tipo) && it.v && it.v.enviados && it.v.enviados[it.tipo]) {
+      const f = (it.v.falhas = it.v.falhas || {}); f[it.tipo] = (f[it.tipo] || 0) + 1;
+      if (f[it.tipo] > 3) { log('rotina não volta para a fila (3 falhas)', it.tipo, jid); return; }
+      delete it.v.enviados[it.tipo]; salvarEstado(); log('rotina volta para a fila (nada saiu)', it.tipo, jid, 'tentativa ' + f[it.tipo]);
+    } else if (it.tipo === 'retorno' && it.r) {
+      it.r.falhas = (it.r.falhas || 0) + 1;
+      if (it.r.falhas > 3) { log('rotina não volta para a fila (3 falhas)', it.tipo, jid); return; }
+      estado.retornos = estado.retornos || {}; if (!estado.retornos[jid]) estado.retornos[jid] = it.r;
+      if (estado.retomadas && estado.retomadas[jid] && Date.now() - (estado.retomadas[jid].em || 0) < 5 * 60e3) delete estado.retomadas[jid];
+      salvarEstado(); log('rotina volta para a fila (nada saiu)', it.tipo, jid, 'tentativa ' + it.r.falhas);
+    }
+  } catch (e) { log('rotina: não consegui devolver para a fila', e.message); }
+}
 async function verificarRotinas() {
   if (!ROTINAS || rotinas.rodando || !sock || !conectado || !API_KEY) return;
   const dia = agoraSP().toISOString().slice(0, 10); if (rotinas.dia !== dia) Object.assign(rotinas, { dia, lembretes: 0, retomadas: 0 });
@@ -4738,7 +4755,7 @@ async function rodarRotina(it) {
     if (it.tipo === 'retomada' || it.tipo === 'insistir' || it.tipo === 'ordem' || it.tipo === 'retorno' || it.tipo === 'naoveio') rotinas.retomadas++; else rotinas.lembretes++;
     rotinas.ultima = new Date().toISOString();
     log('rotina', it.tipo, c.telefone || jid);
-  } catch (e) { log('rotina com erro', it.tipo, e.message); }
+  } catch (e) { log('rotina com erro', it.tipo, e.message); rotinaDesfazer(it, jid); }
   finally { liberado24h.delete(jid); ocupado.delete(jid); emitir('digitando', { jid, on: false }); }
 }
 setInterval(() => verificarRotinas().catch(e => log('rotinas', e.message)), 2 * 60e3);
@@ -7500,6 +7517,17 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           }
           agendaRodar().catch(e => log('agenda', e.message));
           return json(res, { ok: true, novos, repetidos, recusados, fila: agendaSalvar.fila.length, simular: p.simular === true });
+        }
+        else if (ac === 'rotina_refazer') {   // 18/12/2026: lembrete que não saiu (queda do WhatsApp antes da correção) volta para a fila. texto = {"t8": "<8 últimos dígitos>", "tipo": "l24" ou "l2"}
+          let p = {}; try { p = JSON.parse(String(b.texto || '').trim() || '{}') || {}; } catch (e) { }
+          const t8 = String(p.t8 || '').replace(/\D/g, '').slice(-8), tipo = ['l24', 'l2'].includes(p.tipo) ? p.tipo : '';
+          if (t8.length !== 8 || !tipo) return json(res, { ok: false, motivo: 'mande {"t8": "<8 últimos dígitos>", "tipo": "l24" ou "l2"}' }, 400);
+          const achou = Object.entries(estado.visitas || {}).filter(([j]) => tel8Chat(j) === t8);
+          if (!achou.length) return json(res, { ok: false, motivo: 'não achei visita marcada deste telefone' });
+          const refeitos = [];
+          for (const [, v] of achou) if (v.enviados && v.enviados[tipo]) { delete v.enviados[tipo]; refeitos.push({ visita: v.q, tipo }); }
+          salvarEstado(); log('rotina refeita pelo painel', tipo, t8, refeitos.length);
+          return json(res, { ok: true, refeitos, visitas: achou.map(([, v]) => ({ visita: v.q, local: v.local || '', enviados: Object.keys(v.enviados || {}) })) });
         }
         else if (ac === 'contato_visitas') {   // 18/12/2026: põe na fila o contato de quem tem visita marcada (ou teve nos últimos dias); depois, contato_salvar sem itens mostra o andamento
           if (!sock || !conectado) return json(res, { erro: 'WhatsApp desconectado' }, 409);
