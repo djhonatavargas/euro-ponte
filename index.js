@@ -2149,6 +2149,9 @@ const TAGS_VOZ = ['warm', 'friendly', 'cheerful', 'happy', 'excited', 'enthusias
 const SOM_VOZ = ['chuckles', 'light chuckle', 'soft chuckle', 'clears throat'];
 // 18/12/2026 (Djhonata): o [cheerful] deixou a alegria e a empolgação forçadas; essas ficam de fora (voz_config tagsFora troca a lista; [] libera todas)
 const TAGS_FORA_PADRAO = ['cheerful', 'happy', 'excited', 'enthusiastic', 'playful'];
+// 18/12/2026 (16h00): a Bia escreveu [cheerful] e [enthusiastic] na própria fala (copiou do teste) e o áudio saiu com "alegria forçada".
+// Quem põe tag é só o tagsVoz: a falar tira qualquer [tag] escrita pela IA, e a resposta em texto ao cliente também sai sem elas.
+const RE_TAG_VOZ_TEXTO = new RegExp('\\[\\s*(?:' + TAGS_VOZ.concat(['laughs', 'laughing', 'laugh', 'giggles', 'sighs', 'sigh', 'whispers', 'whispering', 'shouting', 'excitedly', 'happily', 'sarcastic', 'surprised', 'sad', 'angry', 'nervous']).map(t => t.replace(/ /g, '\\s+')).join('|') + ')\\s*\\]\\s?', 'gi');
 const tagsCache = new Map();
 const tagVozOk = (x) => TAGS_VOZ.includes(String(x).trim().toLowerCase());
 function semTagsVoz(t) { return String(t || '').replace(/\[([^\[\]]{1,40})\]/g, (m, x) => tagVozOk(x) ? ' ' : m).replace(/\s+/g, ' ').trim(); }
@@ -2234,7 +2237,8 @@ async function falar(texto, ajustes) {   // ajustes: { voz, modelo, stability, s
   const limpo = falaHumana(texto).slice(0, 2500);
   if (!limpo) throw new Error('texto vazio');
   // 15/12/2026 (Djhonata): o modelo da voz profissional lê "Djhonata" errado; nomeFala troca o nome só no texto que vai para a voz (a conversa guarda o texto original)
-  const falaTts = cfg.nomeFala ? limpo.replace(/\bDjh?onata\b/gi, String(cfg.nomeFala).trim()) : limpo;
+  const falaTts = (cfg.nomeFala ? limpo.replace(/\bDjh?onata\b/gi, String(cfg.nomeFala).trim()) : limpo).replace(/\[[^\[\]]{1,40}\]/g, ' ').replace(/\s+/g, ' ').trim();   // 18/12: tag escrita pela IA na fala sai (quem põe tag é o tagsVoz)
+  if (!falaTts) throw new Error('texto vazio');
   const ritmoCru = cfg.cru && temValor(cfg.ritmo) ? Math.max(0.85, Math.min(1.15, Number(cfg.ritmo))) : 1;   // velocidade no áudio cru (1 = como a ElevenLabs entrega)
   let erro = '', falaTag = null;   // falaTag: a mesma fala com tags de expressão (só Eleven v3/v4), feita uma vez só
   for (const modelo of [...new Set([cfg.modelo || ELEVEN_MODELO, 'eleven_v3', 'eleven_multilingual_v2'])]) {
@@ -2879,6 +2883,7 @@ async function enviarSaida(jid, texto, autor = 'ia', extra) {   // devolve o que
   texto = String(texto).replace(/\*\*([^*\n]+)\*\*/g, '*$1*');   // 24/11/2026: "**negrito**" (Markdown) chegava ao cliente com asterisco sobrando
   // 24/11/2026 (caso Ivonildes): marcação interna da IA ("[[bloco da simulação]]") chegou ao cliente como texto. Só [[tts:]], [[cita:]] e [[reagir:]] valem; o resto sai.
   if (autor === 'ia') { texto = String(texto).replace(/\[\[(?!tts:|cita:|reagir:)[^\]\n]{0,80}\]\]/gi, '').replace(/\n{3,}/g, '\n\n'); if (!texto.trim()) return feitos; }
+  if (autor === 'ia') { const t0 = String(texto); texto = t0.replace(RE_TAG_VOZ_TEXTO, ''); if (texto !== t0) log('tag de voz escrita pela IA tirada da resposta', jid); if (!texto.trim()) return feitos; }   // 18/12/2026: [cheerful] etc. nunca chega ao cliente
   const proprio = String(texto || '').split('\n').filter(l => !RE_LINK_AGENDA.test(l) && !linhaDaAgenda(l)).join('\n');   // o texto da IA sem o bloco da agenda
   for (const p of partesResposta(String(texto || ''))) {
     if (p.tipo === 'audio') {
