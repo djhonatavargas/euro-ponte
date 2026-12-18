@@ -2118,6 +2118,14 @@ async function comFundo(audio, tipoPedido, ritmoPedido, jid, variantePedida, dis
   if (r.status === 0 && r.stdout.length > 200 && r.stdout.slice(0, 4).toString('latin1') === 'OggS') { voz.fundo = (v ? tipo + '-' + v.id : 'ruído de sala (' + tipo + ')') + ' · ' + dist; if (jid) salvarEstado(); return r.stdout; }
   log('fundo do áudio: ffmpeg falhou', String(r.stderr || '').slice(0, 200)); return null;
 }
+// 18/12/2026 (Djhonata): "aumentar um pouco a velocidade da voz". O Eleven v4 não tem ajuste de velocidade; com cru, o ritmo do voz_config
+// (ex.: 1.06) acelera o áudio pronto no ffmpeg (atempo: mais rápido sem mudar o tom) e regrava uma vez só em opus 64k.
+async function acelerarVoz(audio, ritmo) {
+  if (!temFfmpeg()) return null;
+  const r = await rodarFfmpeg(['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-vn', '-af', `aformat=channel_layouts=mono,aresample=48000,atempo=${ritmo.toFixed(3)}`, '-ac', '1', '-ar', '48000', '-c:a', 'libopus', '-b:a', '64k', '-vbr', 'on', '-application', 'audio', '-f', 'ogg', 'pipe:1'], audio);
+  if (r.status === 0 && r.stdout.length > 200 && r.stdout.slice(0, 4).toString('latin1') === 'OggS') return r.stdout;
+  log('voz: não consegui acelerar o áudio', String(r.stderr || '').slice(0, 200)); return null;
+}
 // ---------- jeito da voz: muda pelo CRM/Claude (voz_config) sem subir arquivo ----------
 const VOZ_PADRAO = { voz: ELEVEN_VOZ, modelo: ELEVEN_MODELO, stability: 0.5, similarity: 0.8 };
 function vozCfg() { return Object.assign({}, VOZ_PADRAO, estado.vozCfg || {}); }
@@ -2227,6 +2235,7 @@ async function falar(texto, ajustes) {   // ajustes: { voz, modelo, stability, s
   if (!limpo) throw new Error('texto vazio');
   // 15/12/2026 (Djhonata): o modelo da voz profissional lê "Djhonata" errado; nomeFala troca o nome só no texto que vai para a voz (a conversa guarda o texto original)
   const falaTts = cfg.nomeFala ? limpo.replace(/\bDjh?onata\b/gi, String(cfg.nomeFala).trim()) : limpo;
+  const ritmoCru = cfg.cru && temValor(cfg.ritmo) ? Math.max(0.85, Math.min(1.15, Number(cfg.ritmo))) : 1;   // velocidade no áudio cru (1 = como a ElevenLabs entrega)
   let erro = '', falaTag = null;   // falaTag: a mesma fala com tags de expressão (só Eleven v3/v4), feita uma vez só
   for (const modelo of [...new Set([cfg.modelo || ELEVEN_MODELO, 'eleven_v3', 'eleven_multilingual_v2'])]) {
     let trocarModelo = false;
@@ -2237,7 +2246,7 @@ async function falar(texto, ajustes) {   // ajustes: { voz, modelo, stability, s
     const corpo = { text: cfg.tag && v34 && !comTags ? String(cfg.tag).trim() + ' ' + textoModelo : textoModelo, model_id: modelo };
     const vs = ajustesVoz(cfg, modelo); if (Object.keys(vs).length) corpo.voice_settings = vs;
     if (cfg.idioma && /^[a-z]{2,3}$/i.test(String(cfg.idioma)) && /^eleven_(v[34]|turbo_v2_5|flash_v2_5)/.test(modelo)) corpo.language_code = String(cfg.idioma).toLowerCase();   // 18/12: o site usa "Português" fixo
-    const fmts = ['opus_48000_64', 'mp3_44100_128'];
+    const fmts = ritmoCru !== 1 ? ['opus_48000_128', 'mp3_44100_128'] : ['opus_48000_64', 'mp3_44100_128'];   // vai ser regravado: pede a melhor qualidade
     for (let fi = 0; fi < fmts.length; fi++) {
       const fmt = fmts[fi];
       let r;
@@ -2249,6 +2258,8 @@ async function falar(texto, ajustes) {   // ajustes: { voz, modelo, stability, s
         // 15/12/2026 (Djhonata): a voz profissional já aprendeu o som dos áudios dele (celular, sala); com cru: true ela vai sem o filtro de celular e sem o fundo, igual à amostra que ele aprovou
         const misturado = cfg.cru ? null : await comFundo(buf, cfg.fundo, cfg.ritmo, cfg.jid, cfg.variante, cfg.distancia).catch(() => null);   // voz + barulhinho de ambiente
         if (misturado) return { buf: misturado, mime: 'audio/ogg; codecs=opus', ptt: true, ext: 'ogg', seg: duracaoOgg(misturado) || estimarSeg(limpo), modelo, fala: limpo, falaVoz: corpo.text };
+        const rapido = ritmoCru !== 1 ? await acelerarVoz(buf, ritmoCru).catch(() => null) : null;   // voz um pouco mais rápida (ritmo)
+        if (rapido) return { buf: rapido, mime: 'audio/ogg; codecs=opus', ptt: true, ext: 'ogg', seg: duracaoOgg(rapido) || estimarSeg(limpo), modelo, fala: limpo, falaVoz: corpo.text };
         if (buf.slice(0, 4).toString('latin1') === 'OggS') return { buf, mime: 'audio/ogg; codecs=opus', ptt: true, ext: 'ogg', seg: duracaoOgg(buf) || estimarSeg(limpo), modelo, fala: limpo, falaVoz: corpo.text };
         const ogg = paraOgg(buf);
         if (ogg) return { buf: ogg, mime: 'audio/ogg; codecs=opus', ptt: true, ext: 'ogg', seg: duracaoOgg(ogg) || estimarSeg(limpo), modelo, fala: limpo, falaVoz: corpo.text };
