@@ -6485,18 +6485,39 @@ function catEtiqueta(jid) {    // status do CRM manda; sem CRM, usa a organizaç
   }
   return { comprou: 'fechado', cliente: 'atendimento', duvida: 'atendimento', perdido: 'perdido', corretor: 'corretor', construtor: 'construtor', pessoal: 'pessoal' }[cat] || '';
 }
+// 19/12/2026 (Igor, programador): telefone -> @lid, para achar etiqueta que o WhatsApp guardou na outra forma do mesmo contato
+let pnLidCache = { n: -1, m: {} };
+function lidDePn(pn) { const ks = Object.keys(lidPn); if (ks.length !== pnLidCache.n) { const m = {}; for (const l of ks) m[lidPn[l]] = l; pnLidCache = { n: ks.length, m }; } return pnLidCache.m[pn] || ''; }
 async function definirEtiqueta(jid, cat, ids) {
   if (!cat || !ids[cat]) return false;
   const tem = new Set(etq.chats[jid] || []);
+  // 19/12/2026 (Igor, programador): conversas ficavam com duas etapas (Solange: Visita marcada + Perdido). A etiqueta antiga só saía pelo id de ids[cat]
+  // e só quando estava guardada no mesmo jid. Agora vale também a etiqueta guardada na outra forma do contato (@lid / telefone) e a de mesmo nome de etapa com outro id.
+  const alt = new Map();
+  for (const j of [pnDe(jid), String(jid).endsWith('@lid') ? '' : lidDePn(jid)]) { if (!j || j === jid) continue; for (const id of etq.chats[j] || []) if (!tem.has(id) && !alt.has(id)) alt.set(id, j); }
   let mudou = false;
+  const tirar = async (id, motivo) => {
+    const onde = tem.has(id) ? jid : alt.get(id); if (!onde) return;
+    meusRotulos.set(onde + '|' + id, Date.now()); meusRotulos.set(jid + '|' + id, Date.now());
+    await sock.removeChatLabel(onde, id);
+    if (onde === jid) tem.delete(id); else { alt.delete(id); etq.chats[onde] = (etq.chats[onde] || []).filter(x => x !== id); }
+    mudou = true; if (motivo) log('etiqueta de etapa antiga tirada (' + motivo + ')', String(pnDe(jid) || jid).split('@')[0].slice(-8), (etq.labels[id] || {}).nome || id, '->', cat);
+    await dorme(acaso(350, 700));
+  };
   for (const c of CATS_ETQ) {
     const id = ids[c.cat]; if (!id) continue;
     const quer = c.cat === cat;
-    if (quer === tem.has(id)) continue;
-    meusRotulos.set(jid + '|' + id, Date.now());
-    if (quer) await sock.addChatLabel(jid, id); else await sock.removeChatLabel(jid, id);
-    quer ? tem.add(id) : tem.delete(id); mudou = true;
-    await dorme(acaso(350, 700));
+    const ja = tem.has(id) || alt.has(id);
+    if (quer === ja) continue;
+    if (quer) { meusRotulos.set(jid + '|' + id, Date.now()); await sock.addChatLabel(jid, id); tem.add(id); mudou = true; await dorme(acaso(350, 700)); }
+    else await tirar(id, tem.has(id) ? '' : 'outra forma do contato');
+  }
+  const nomesEtapa = new Map(CATS_ETQ.map(c => [c.nome.toLowerCase(), c.cat])), idsEtapa = new Set(Object.values(ids));
+  for (const id of [...tem, ...alt.keys()]) {
+    if (idsEtapa.has(id)) continue;
+    const l = etq.labels[id]; if (!l || l.apagada) continue;
+    const c2 = nomesEtapa.get(String(l.nome || '').trim().toLowerCase());
+    if (c2 && c2 !== cat) await tirar(id, 'mesmo nome, outro id');
   }
   // 26/11/2026 (Djhonata): as etiquetas antigas "Corretor 1" e "Corretor 2" saem de todas as conversas; corretor da Euro fica só com "Corretor Euro"
   for (const id of [...tem]) {
