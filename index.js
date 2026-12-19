@@ -4556,7 +4556,10 @@ function rotinaPermitida(jid, tipo) {
   if (st === 'perdido' && !pedido) return false;   // perdido é com o Djhonata; só sai o retorno que o próprio cliente pediu ou o que o Djhonata mandar
   if (tipo === 'retomada' && st === 'visita') return false;
   const cl = (estado.classes || {})[jid]; if (cl && ['comprou', 'corretor', 'construtor', 'pessoal'].includes(cl.cat)) return false;
-  if (etiquetasDe(jid).some(e => (pedido ? /pausad|desist|fechad|finaliz|comprou|corretor|constru|capta|pessoa|negocia/ : /pausad|perdid|desist|fechad|finaliz|comprou|corretor|constru|capta|pessoa|negocia/).test(semAcento(e.nome)))) return false;
+  // 19/12/2026 (caso Solange): a conversa ficou com "Visita marcada" e também "Perdido" (etiqueta antiga que não saiu), e nenhum lembrete da visita
+  // saiu (nem o da véspera nem o do dia). Com o card em Visita marcada no CRM, a etiqueta Perdido não segura o lembrete: o status do CRM manda.
+  const semPerdido = pedido || (tipo === 'lembrete' && st === 'visita');
+  if (etiquetasDe(jid).some(e => (semPerdido ? /pausad|desist|fechad|finaliz|comprou|corretor|constru|capta|pessoa|negocia/ : /pausad|perdid|desist|fechad|finaliz|comprou|corretor|constru|capta|pessoa|negocia/).test(semAcento(e.nome)))) return false;
   return true;
 }
 const RE_SO_OK = /^(certo|ok+|okay|blz|beleza|ta|ta bom|ta certo|tudo bem|entendi|hum+|uhum|aham|show|top|legal|sim|isso|\p{Extended_Pictographic}+)[\s.!]*$/iu;
@@ -4565,9 +4568,23 @@ const RE_ACK = (s) => RE_SO_OK.test(s) || /^(?:(?:muito |mt )?(?:obrigad[oa]s?|o
 // O cliente confirmou a visita? Vale o que ele escreveu DEPOIS do último lembrete: "sim", "confirmo", "combinado" = confirmou; "não vou conseguir", "desmarcar", "imprevisto" = disse que não vem.
 const RE_VIS_NAO = /\b(nao (vou|vamos|consigo|conseguimos|posso|podemos|vai dar|da pra|poderei)|desmarc|remarc|cancel|imprevisto|outro dia|deixa pra)\b/, RE_VIS_SIM = /\b(confirm\w*|sim|ok+|okay|certo|combinado|blz|beleza|estarei|estaremos|vou sim|vamos sim|pode deixar|fechado|ta bom|to indo|estou indo|ate la|show|perfeito|com certeza|pode ser)\b|\u{1F44D}|\u{2705}|\u{1F64F}/u;
 // 19/12/2026 (Igor, programador): caso Inês: ela respondeu "Ok obrigado" ao lembrete da véspera e, depois que saiu o do dia, a agenda ficou sem confirmação (só contava o que veio depois do ÚLTIMO lembrete). Agora conta desde o PRIMEIRO lembrete; o "não vou" posterior continua valendo por cima.
-function visitaBase(v) { const e = (v && v.enviados) || {}, l = [e.l24, e.l2, e.lr].filter(x => x > 0); return l.length ? Math.min(...l) : 0; }
+function visitaBase(v, jid) { const e = (v && v.enviados) || {}, l = [e.l24, e.l2, e.lr, jid ? visitaBaseManual(jid, v) : 0].filter(x => x > 0); return l.length ? Math.min(...l) : 0; }
+// 19/12/2026 (caso Solange): o Djhonata confirmou a visita das 14h pelo celular ("14:00 te aguardo ali no apto") e ela respondeu "Sim confirmado",
+// mas a agenda e o widget seguiam "a confirmar": só contava a resposta a lembrete automático, e nenhum lembrete tinha saído. Agora também conta a
+// resposta à nossa primeira mensagem sobre a visita (celular, assistente ou CRM) nas 36 horas antes dela, mandada pelo menos 30 min depois de marcar.
+function visitaBaseManual(jid, v) {
+  const T = quandoMs(v && v.q); if (!T) return 0;
+  const hh = /T(\d{2}):(\d{2})/.exec(String(v.q || '')), h = hh ? String(+hh[1]) : '';
+  const reHora = h ? new RegExp('\\b0?' + h + '(?:h|:\\d{2}|\\s?hs?\\b|\\s?horas)') : null;
+  for (const m of lerEsp(jid)) {
+    if (!['ia', 'celular', 'voce'].includes(m.autor) || !m.ts || m.ts < T - 36 * 3600e3 || m.ts > T || m.ts < (v.criado || 0) + 30 * 60e3) continue;
+    const t = semAcento(String(m.texto || ''));
+    if ((reHora && reHora.test(t)) || /\bte (espero|aguardo)\b|\bconfirm\w*|\bnossa visita\b/.test(t)) return m.ts;
+  }
+  return 0;
+}
 function visitaConfirmacao(jid, v) {
-  const base = visitaBase(v); if (!base) return { conf: '', em: 0, texto: '' };   // 16/12/2026: lr = mensagem de 02/01 (volta do fim de ano)
+  const base = visitaBase(v, jid); if (!base) return { conf: '', em: 0, texto: '' };   // 16/12/2026: lr = mensagem de 02/01 (volta do fim de ano)
   let r = { conf: '', em: 0, texto: '' };
   for (const m of lerEsp(jid)) { if (m.autor !== 'cliente' || (m.ts || 0) <= base) continue; const t = semAcento(String(m.texto || '')); if (!t.trim()) continue;
     if (RE_VIS_NAO.test(t)) r = { conf: 'nao', em: m.ts, texto: String(m.texto).slice(0, 80) }; else if (RE_VIS_SIM.test(t) && (r.conf !== 'nao' || /\b(confirm\w*|estarei|estaremos|vou sim|vamos sim|to indo|estou indo|consigo sim|vou conseguir)\b/.test(t))) r = { conf: 'sim', em: m.ts, texto: String(m.texto).slice(0, 80) }; }   // 17/11/2026: depois de um "não vou conseguir", um "ok/show, obrigado" é só educação e não vira confirmação
@@ -7491,7 +7508,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
         else if (ac === 'crm_visitas') { let m = {}; try { m = JSON.parse(b.texto || '{}'); } catch (e) { } atualizarVisitasCrm(m); return json(res, { ok: true, visitas: Object.keys(estado.visitas || {}).length }); }
         else if (ac === 'visitas_status') {   // 17/11/2026 (Djhonata): a agenda do CRM mostra se o lembrete saiu e se o cliente confirmou a visita
           const out = [];
-          for (const [j, v] of Object.entries(estado.visitas || {})) { try { const c = visitaConfirmacao(j, v); const r = visitaResposta(j, visitaBase(v));   /* 19/12/2026 (Igor, programador): resposta desde o primeiro lembrete (caso Inês) */ out.push({ tel8: tel8Chat(j), q: v.q, criado: v.criado || 0, l1: Math.max((v.enviados || {}).l24 || 0, (v.enviados || {}).lr || 0), l2: (v.enviados || {}).l2 || 0, conf: c.conf, confEm: c.em, confTexto: c.texto, resp: r.resp, respEm: r.respEm }); } catch (e) { } }
+          for (const [j, v] of Object.entries(estado.visitas || {})) { try { const c = visitaConfirmacao(j, v); const r = visitaResposta(j, visitaBase(v, j));   /* 19/12/2026 (Igor, programador): resposta desde o primeiro lembrete (caso Inês) */ out.push({ tel8: tel8Chat(j), q: v.q, criado: v.criado || 0, l1: Math.max((v.enviados || {}).l24 || 0, (v.enviados || {}).lr || 0), l2: (v.enviados || {}).l2 || 0, conf: c.conf, confEm: c.em, confTexto: c.texto, resp: r.resp, respEm: r.respEm }); } catch (e) { } }
           let pedido = []; try { pedido = (JSON.parse(String(b.texto || '{}')).tels || []).map(x => String(x).replace(/\D/g, '').slice(-8)).filter(x => x.length === 8).slice(0, 40); } catch (e) { }
           for (const t8 of pedido) { if (out.some(o => o.tel8 === t8)) continue; try { const o = visitaSolta(t8); if (o) out.push(o); } catch (e) { } }
           return json(res, { ok: true, em: Date.now(), visitas: out });
