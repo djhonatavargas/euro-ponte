@@ -4450,9 +4450,10 @@ async function fipeConsultar({ tipo, marca, modelo, ano }) {
 // ---------- Agenda do escritório: a assistente consulta e marca (pedido do Djhonata, 11/11/2026). Mesmas regras do link do cliente. ----------
 const AGENDA_HOOK = ENV.AGENDA_HOOK || 'https://hook.us2.make.com/ifgf6ai79h57nseenakwqw18kvjj9u41';
 // 17/12/2026 (Djhonata: meta de 15 vendas por mês em 2027, a agenda não comporta): de meia em meia hora, 1 cliente por horário.
-// Os horários são números em horas (8.5 = 8h30). Semana 8h-10h30 e 13h-19h30; quarta até 18h30; sábado 8h-15h30; domingo fechado.
+// Os horários são números em horas (8.5 = 8h30). Semana 8h30-10h30 e 13h-19h30; quarta até 18h30; sábado 8h30-15h30; domingo fechado.
+// 19/12/2026 (Djhonata): "cliente 8 horas não dá pra gente atender, é muito cedo; tem que ser no mínimo 8h30".
 const agGrade = (ini, fim) => { const a = []; for (let h = ini; h <= fim + 1e-9; h += 0.5) a.push(h); return a; };
-const AG_SEMANA = agGrade(8, 10.5).concat(agGrade(13, 19.5)), AG_SABADO = agGrade(8, 15.5), AG_ANTECEDENCIA_H = 4;
+const AG_SEMANA = agGrade(8.5, 10.5).concat(agGrade(13, 19.5)), AG_SABADO = agGrade(8.5, 15.5), AG_ANTECEDENCIA_H = 4;
 const agHH = (h) => String(Math.floor(h)).padStart(2, '0') + ':' + (h % 1 ? '30' : '00');   // 8.5 -> "08:30"
 const agHoraTxt = (h) => Math.floor(h) + 'h' + (h % 1 ? '30' : '');                          // 8.5 -> "8h30"
 async function agendaOcupados() {   // chaves ocupadas ou fechadas: "AAAA-MM-DD" (dia inteiro) ou "AAAA-MM-DDTHH:00"
