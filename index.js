@@ -3625,6 +3625,7 @@ function falouComQuem(ctx) {
 }
 function conversaParaTrava(ctx) { try { if (ctx.ensaio) return (ensaio.saida || []).filter(s => s.autor === 'cliente' || s.autor === 'ia').map(s => ({ autor: s.autor, texto: String(s.texto || '') })); return (lerEsp(ctx.jid) || []).filter(m => m && m.autor !== 'aviso').map(m => ({ autor: m.autor, texto: String(m.texto || '') })); } catch (e) { return []; } }
 function travaConviteSemFgts(ctx, entrada) {
+  return '';   // 21/12/2026 (Djhonata, CONTA PRIMEIRO): o convite não espera mais FGTS nem com quem compra; o FGTS é uma pergunta depois do bloco e quem compra junto vem no dia, com os documentos
   if (!ctx || ctx.dono || !/consult|livre|ver/i.test(String((entrada || {}).acao || ''))) return '';
   estado.travaFgts = estado.travaFgts || {};
   if (ctx.ensaio ? ctx.travaFgts : estado.travaFgts[ctx.jid]) return '';
