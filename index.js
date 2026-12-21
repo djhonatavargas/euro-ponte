@@ -340,7 +340,7 @@ function sistema(ctx) {
     if (pref < 0) din += `\nEste cliente pediu para não receber áudio: responda só em texto.`;
     else if (pref > 0) din += `\nEste cliente pediu para conversar por ÁUDIO: responda em áudio ([[tts:...]]) sempre que for explicar algo; texto só para link, endereço, valores para conferir ou confirmação curta.`;
     else if (ctx.audioAgora) din += `\nO cliente mandou ÁUDIO agora: responda em ÁUDIO ([[tts:...]]). No áudio, fale o nome por extenso em vez da sigla ("Fundo de Garantia", não "FGTS"; "imposto de transmissão", não "ITBI"). Decisão do Djhonata em 12/11/2026, que vale acima da parte "pergunta rápida vai em texto" da regra ÁUDIO OU TEXTO: explicação vai em áudio e pergunta também ("qual bairro vocês preferem?", "quanto você consegue dar de sinal?"). Em texto fica só a confirmação curta, de uma linha ("Combinado!", "Fechado ✅"), e o que é para conferir ou tocar: link, endereço, valores, o bloco da simulação e a legenda do imóvel, sempre em mensagem de texto separada, depois do áudio.`;
-    else if (grpAudio === 'A') din += `\nTESTE DE ÁUDIO (decisão do Djhonata em 07/12/2026, vale acima da regra ÁUDIO OU TEXTO só nestes 3 momentos): mande em ÁUDIO ([[tts:...]]), curto (até uns 30 segundos), (1) a sua PRIMEIRA resposta desta conversa (lead novo), se apresentando e respondendo o que ele perguntou, ou a primeira resposta quando ele volta a falar depois de um follow-up ou oferta; (2) quando passar a ENTRADA e como fica o pagamento (explique em áudio; os valores e o bloco da conta vão também em texto, numa mensagem separada depois do áudio); (3) o CONVITE para o escritório (os horários e o endereço vão também em texto depois). Fora desses 3 momentos, use áudio de vez em quando onde soar natural (uma retomada, uma explicação), mas nunca dois áudios seguidos sem o cliente responder e nunca áudio só para ok ou confirmação curta (Djhonata, 08/12/2026: mais áudio, do jeito natural). No áudio, fale o nome por extenso em vez da sigla ("Fundo de Garantia", não "FGTS").`;
+    else if (grpAudio === 'A' || audioPrioridade(ctx)) din += `\nÁUDIO É PRIORIDADE (decisões do Djhonata em 07/12/2026 e 21/12/2026, vale acima da regra ÁUDIO OU TEXTO só nestes 3 momentos): mande em ÁUDIO ([[tts:...]]), curto (até uns 30 segundos), (1) a sua PRIMEIRA resposta desta conversa (lead novo), se apresentando e respondendo o que ele perguntou, ou a primeira resposta quando ele volta a falar depois de um follow-up ou oferta; (2) quando passar a ENTRADA e como fica o pagamento (explique em áudio; os valores e o bloco da conta vão também em texto, numa mensagem separada depois do áudio); (3) o CONVITE para o escritório (os horários e o endereço vão também em texto depois). Fora desses 3 momentos, use áudio de vez em quando onde soar natural (uma retomada, uma explicação), mas nunca dois áudios seguidos sem o cliente responder e nunca áudio só para ok ou confirmação curta (Djhonata, 08/12/2026: mais áudio, do jeito natural). No áudio, fale o nome por extenso em vez da sigla ("Fundo de Garantia", não "FGTS").`;
   }
   if (ctx.dono) {
     din += `\nATENÇÃO: quem está escrevendo é o próprio Djhonata (dono), pelo WhatsApp pessoal dele. Ele NÃO é cliente: não se apresente, não mande agenda, material nem endereço para ele.
@@ -1677,6 +1677,14 @@ function testeAudioGrupo(ctx) {
     return g;
   } catch (e) { return ''; }
 }
+// 21/12/2026 (Djhonata): "o áudio é prioridade pra mim; o follow-up, se não quiser mandar em áudio, beleza". Acabado o teste (21/12 09h),
+// o áudio na conversa (os 3 momentos e o áudio natural) vale para todos, sem data para acabar. O follow-up segue em texto (testeAudioGrupo já devolve '').
+function audioPrioridade(ctx) {
+  try {
+    if (!ELEVEN_KEY || !ctx || !ctx.jid || ctx.dono || ctx.ensaio || ctx.canal === 'messenger') return false;
+    return ((estado.prefAudio || {})[ctx.jid] || 0) >= 0;
+  } catch (e) { return false; }
+}
 function lerEsp(jid) { return lerJson(arqEsp(jid), []); }
 // 08/12/2026 (Djhonata): "quero que os clientes recebam mais áudio... do jeito natural, não muito". Se a IA respondeu só em texto e nenhuma das
 // últimas 3 mensagens nossas foi áudio, o primeiro parágrafo de conversa (sem link, valor, data ou bloco do imóvel) vira áudio; o resto segue em texto.
@@ -1684,7 +1692,7 @@ function audioNatural(f, ctx, t) {
   try {
     if (!ELEVEN_KEY || !f || f.dono || !ctx || ctx.dono || ctx.ensaio || ctx.canal === 'messenger') return t;
     t = String(t || ''); if (/\[\[\s*tts\s*:/i.test(t)) return t;
-    if (testeAudioGrupo(ctx) !== 'A' || ((estado.prefAudio || {})[f.jid] || 0) < 0) return t;
+    if (!audioPrioridade(ctx) || ((estado.prefAudio || {})[f.jid] || 0) < 0) return t;   // 21/12/2026: áudio é prioridade, para todos
     if (lerEsp(f.jid).filter(m => m.autor === 'ia' || m.autor === 'voce').slice(-3).some(m => m.tipo === 'audio')) return t;
     const par = t.split(/\n\s*---\s*\n|\n\s*\n/).map(s => s.trim()).find(s => s.length >= 40 && s.length <= 420 && !/https?:\/\/|www\.|R\$|\d{1,2}\/\d{1,2}|[✨📍📐💰📅🏦📋🏠🏡🛏🚗🔑]|^\s*[-•*➡]/mu.test(s) && (s.match(/\d+(?:[.,]\d+)*/g) || []).length <= 1);   /* 10/12/2026 (Igor, programador): áudio com no máximo UM número (regra ÁUDIO) */
     if (!par || t.indexOf(par) < 0) return t;
@@ -5243,6 +5251,7 @@ async function fuEnviar(x) {   // devolve 'enviado', 'cancelado' ou 'erro'
   // 27/11/2026 (Djhonata): o follow-up é oferta de imóvel: o vídeo (ou a foto) do imóvel vai antes do texto, se ele ainda não recebeu esse imóvel
   if (x.imovel) { try { const pa = acharPasta(String(x.imovel)); if (pa) x.pastaOferta = pa; if (pa && !(chats[jid] && jaRecebeuImovel(jid, pa))) { const mi = midiaDaOferta(pa), cam = mi.video || mi.foto1 || ''; if (cam) { const rv = await enviarArquivo(jid, cam, '', 'voce', { oferta: pa, followup: true }); if (rv === 'Enviado.') x.pastaEnviada = pa; await dorme(2500); } } } catch (e) { log('follow-up: vídeo do imóvel não foi', x.tel, e.message); } }
   // 07/12/2026 (Djhonata): teste de áudio. Grupo A recebe o follow-up aprovado em áudio com a voz dele (mesmo conteúdo, dito como fala); se a voz falhar, vai o texto.
+  // 21/12/2026 (Djhonata): acabado o teste, o follow-up vai em texto ("o follow-up, se não quiser mandar em áudio, beleza"); o áudio fica na conversa (audioPrioridade).
   let foiAudio = false;
   if (ELEVEN_KEY && testeAudioGrupo({ jid: acharJid(jid), nome: x.nome || '', telefone: num }) === 'A' && ((estado.prefAudio || {})[acharJid(jid)] || 0) >= 0) {
     try {
