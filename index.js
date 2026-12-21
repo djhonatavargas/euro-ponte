@@ -3061,10 +3061,22 @@ function capTexto(nomeImovel, ref, perguntas) {   // 15/12/2026, 15h49 (ele viu 
   const min = (x) => /^[A-ZÀ-Ú](?![A-ZÀ-Ú])/.test(x) ? x.charAt(0).toLowerCase() + x.slice(1) : x;   // sigla (FGTS, MCMV) fica como está
   return L.length === 1 ? `${abre}: ${min(L[0])}` : `${abre}:\n${L.map(x => '- ' + x).join('\n')}`;
 }
+// 21/12/2026 (Igor, programador): pedido de visita ao captador passada a data da visita (fim do dia) fecha como expirado, sem captador_reagir e sem mensagem ao cliente; antes ficava 'enviada' e toda mensagem do captador virava pedido novo (cmxt364zptwr, Cód. 879)
+function capVisitaVencida(it, agora) { if (!it || it.tipo !== 'visita') return false; const q = capVisitaQuando(it.quando); if (!q) return false; const fim = Date.parse(q.data + 'T23:59:59-03:00'); return !isNaN(fim) && (agora || Date.now()) > fim; }
+function capExpirarVisitas(agora) {
+  const E = estado.capPerg; if (!E || !E.itens) return 0; agora = agora || Date.now(); let n = 0;
+  for (const it of Object.values(E.itens)) {
+    if (!it || it.status !== 'enviada' || !capVisitaVencida(it, agora)) continue;
+    it.status = 'expirada'; it.fechadaEm = agora; it.resposta = it.resposta || 'visita já passou: fechado sozinho'; n++;
+    for (const x of (estado.pedidosEquipe || [])) if (x.cap === it.id && !x.feito) { x.feito = true; x.feitoEm = new Date(agora).toISOString(); }
+  }
+  if (n) { salvarEstado(); log('captador: ' + n + ' pedido(s) de visita expirado(s) (a data passou)'); }
+  return n;
+}
 function capAbertas(jid, telefone, agora) {
   const E = estado.capPerg; if (!E || !E.itens) return [];
   const t8 = tel8De(jid, telefone), ag = agora || Date.now();
-  return Object.values(E.itens).filter(it => it && it.status === 'enviada' && ag - (it.em || 0) < CAP_ABERTA_DIAS * 864e5 && ((t8.length === 8 && it.t8 === t8) || (it.jids || []).includes(jid)));
+  return Object.values(E.itens).filter(it => it && it.status === 'enviada' && !capVisitaVencida(it, ag) && ag - (it.em || 0) < CAP_ABERTA_DIAS * 864e5 && ((t8.length === 8 && it.t8 === t8) || (it.jids || []).includes(jid)));
 }
 function capResposta(jid, telefone, texto, tipo, transc, ts) {   // true = mensagem de captador com pergunta nossa em aberto: fica guardada e a assistente não entra na conversa
   const abertas = capAbertas(jid, telefone); if (!abertas.length) return false;
@@ -3089,6 +3101,7 @@ function capPedidoTextoVisita(it, n) {   // 17/12/2026 (Djhonata): "o Mikael vai
 }
 function capPedidos(agora) {   // a resposta vira pedido para o Heitor quando a conversa assenta: 3 minutos sem mensagem nova, ou 15 desde a primeira
   const E = estado.capPerg; if (!E || !E.itens) return 0; agora = agora || Date.now(); let n = 0;
+  try { capExpirarVisitas(agora); } catch (e) { log('captador: expirar visita', e.message); }   // 21/12/2026 (Igor, programador): visita que já passou não gera mais pedido
   for (const it of Object.values(E.itens)) {
     if (!it || it.status !== 'enviada' || !(it.respostas || []).length) continue;
     const novas = it.respostas.filter(r => (r.em || 0) > (it.pedidoAte || 0)); if (!novas.length) continue;
