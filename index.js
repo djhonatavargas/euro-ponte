@@ -73,6 +73,9 @@ const ROT_INI = ENV.ROTINA_INI || '08:00', ROT_FIM = ENV.ROTINA_FIM || '21:30';
 let RET_INI = ENV.RETOMADA_INI || '09:00', RET_FIM = ENV.RETOMADA_FIM || '19:30';
 // 16/12/2026 (Djhonata): fim de ano. A agenda fica fechada de 21/12 a 02/01: quem quer vir nesse período marca a partir de segunda, 04/01,
 // e no sábado, 02/01, das 9h às 12h, as visitas de 04/01 a 09/01 marcadas antes recebem UMA mensagem confirmando e mantendo o interesse (lembrete 'lr').
+// 22/12/2026 (decisão do Djhonata, 17h14): de 23/12 a 03/01 ninguém recebe follow-up, retomada automática nem resgate (pausa das festas). Lembrete de visita, retorno que o cliente pediu e resposta a quem escreve seguem normais
+const PAUSA_FU = { de: '2026-12-23', ate: '2027-01-03' };
+function pausaFollowup(ms) { const d = new Date((ms || Date.now()) - 3 * 3600e3).toISOString().slice(0, 10); return d >= PAUSA_FU.de && d <= PAUSA_FU.ate; }
 const FIM_ANO = { de: '2026-12-21', ate: '2027-01-02', volta: '2027-01-04', aviso: '2027-01-02', avisoAte: '2027-01-09' };
 
 const DADOS = path.join(BASE, 'dados');
@@ -4417,7 +4420,7 @@ async function rascunhoTrabalhar() {   // até 3 ao mesmo tempo
 // parou de responder (2h se ela mandou a agenda), dentro das 24h do cliente. Tudo passa pelos freios de envio.
 const rotinas = { rodando: false, dia: '', lembretes: 0, retomadas: 0, ultima: '' };
 function dentroRotina() { const d = agoraSP(); const x = d.getHours() * 60 + d.getMinutes(); return x >= minutos(ROT_INI) && x <= minutos(ROT_FIM); }
-function dentroRetomada(ms) { const d = new Date((ms || Date.now()) - 3 * 3600e3), x = d.getUTCHours() * 60 + d.getUTCMinutes(); return x >= minutos(RET_INI) && x <= minutos(RET_FIM); }   // Joinville é UTC-3
+function dentroRetomada(ms) { if (pausaFollowup(ms)) return false; const d = new Date((ms || Date.now()) - 3 * 3600e3), x = d.getUTCHours() * 60 + d.getUTCMinutes(); return x >= minutos(RET_INI) && x <= minutos(RET_FIM); }   // Joinville é UTC-3
 function tel8Chat(jid) { return String((chats[jid] || {}).telefone || pnDe(jid).split('@')[0] || '').replace(/\D/g, '').slice(-8); }
 function jidPorTel8(t8) { let melhor = '', ult = -1; for (const k of Object.keys(chats)) { if (jidValido(k) && tel8Chat(k) === t8 && (chats[k].ult || 0) > ult) { melhor = k; ult = chats[k].ult || 0; } } return melhor; }
 function quandoMs(q) {   // 'AAAA-MM-DDTHH:MM' em Joinville (UTC-3) -> ms; sem hora = 9h
@@ -4933,7 +4936,7 @@ function fuEnviadosHoje() { const h = fuDia(Date.now()); return Object.values(fu
 const fuQuente = (v) => ((estado.crmStatus || {})[String(v.tel8 || v.tel || '').replace(/\D/g, '').slice(-8)] === 'novo' ? 1 : 0);
 function fuEntrada(x) { return Number(((estado.entradas || {})[x.tel8]) || 0); }   // 26/11/2026 (Djhonata): perfil pronto com mais entrada sai primeiro (vem do CRM)
 function fuFilaAprovada() { return Object.values(fu).filter(v => v.status === 'aprovado').sort((a, b) => fuQuente(b) - fuQuente(a) || fuEntrada(b) - fuEntrada(a) || (b.prioridade || 0) - (a.prioridade || 0) || (a.aprovadoEm || 0) - (b.aprovadoEm || 0)); }
-function fuNaJanela(ms) { const d = spDe(ms), m = d.getUTCHours() * 60 + d.getUTCMinutes(); return m >= minutos(FU_INI) && m <= fuFimDoDia(d.getUTCDay()); }
+function fuNaJanela(ms) { if (pausaFollowup(ms)) return false; const d = spDe(ms), m = d.getUTCHours() * 60 + d.getUTCMinutes(); return m >= minutos(FU_INI) && m <= fuFimDoDia(d.getUTCDay()); }
 function fuProximaAbertura(ms) {   // próximo 9h (segunda a sábado) depois de ms
   const d = spDe(ms); let t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 9 + 3, 0);
   if (t <= ms) t += 864e5;
@@ -6795,6 +6798,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           { const pr = problemaNoRascunho(texto); if (pr && !b.forcar) return json(res, { erro: pr }, 422); }
           if (jid && !chats[jid] && jid.endsWith('@s.whatsapp.net') && sock && conectado) { try { const [r] = await sock.onWhatsApp(jid.split('@')[0]); if (r && r.exists && r.jid) jid = r.jid; } catch (e) { } }
           if (!jidValido(jid) || !texto) return json(res, { erro: 'conversa ou texto inválido' }, 400);
+          try { if (pausaFollowup() && !b.forcar && !ehDono(pnDe(jid) || jid)) { const st8 = tel8Chat(jid), stc = st8 ? (estado.crmStatus || {})[st8] || '' : ''; if (['atendimento', 'novo', 'perdido', 'visita', 'remarcar'].includes(stc) && Date.now() - (ultCli(jid) || 0) > 24 * 3600e3) { log('pausa de follow-up: envio do painel segurado', st8, stc); return json(res, { erro: 'PAUSA DE FOLLOW-UP (decisão do Djhonata, 22/12/2026): de 23/12 a 03/01 ninguém recebe follow-up, resgate, pendência nem conta atrasada. Este cliente não escreveu nas últimas 24 horas, então a mensagem não saiu. Guarde para 04/01. Só mande com forcar se o Djhonata pedir esta mensagem para este cliente.' }, 423); } } } catch (e) { }
           // 23/11/2026: retorno com duas partes (bloco da simulação --- pergunta) sai em mensagens separadas
           const id = /\n\s*---\s*\n/.test(texto) ? ((await enviarSaida(jid, texto, 'voce')).length ? 'ok' : null) : await enviarTexto(jid, texto, 'voce');
           if (!id) return json(res, { erro: 'WhatsApp desconectado' }, 409);
@@ -7131,6 +7135,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
         } else if (ac === 'retomar') {   // retomada pedida pelo Djhonata: jid = conversa ou telefone; texto = o que a assistente deve fazer nessa retomada
           if (!sock || !conectado) return json(res, { erro: 'WhatsApp desconectado' }, 409);
           if (!estado.ativo || (estado.teste && estado.teste.ativo)) return json(res, { erro: 'a assistente está pausada ou em teste' }, 409);
+          if (pausaFollowup() && !b.forcar) return json(res, { erro: 'PAUSA DE FOLLOW-UP (decisão do Djhonata, 22/12/2026): de 23/12 a 03/01 não sai retomada nem resgate. Guarde para 04/01. Só com forcar se o Djhonata pedir esta retomada.' }, 423);
           const alvo = jidValido(jid) && chats[jid] ? jid : jidPorTel8(String(b.jid || '').replace(/\D/g, '').slice(-8));
           const instr = String(b.texto || '').trim().slice(0, 1500);
           if (!alvo || !chats[alvo]) return json(res, { erro: 'conversa não encontrada' }, 404);
