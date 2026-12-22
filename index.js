@@ -4311,10 +4311,12 @@ async function responder(f) {
     // terminou sem falar nada com o cliente (resposta vazia, ou só usou ferramenta): pede a resposta.
     // 1ª vez: como ele prefere (áudio, se mandou ou pediu); 2ª vez: em texto, para o cliente nunca ficar sem resposta.
     const disseNoReply = textosIA.some(t => /^NO_REPLY\b/.test(t) || /^nada a fazer\W*$/i.test(t));
-    if (!saida.length && cutucou < 2 && !f.rotina && !f.dono && !ctx.ackDescartado && (usouFerramenta || !disseNoReply) && sock && conectado) {
+    // 22/12/2026 (Igor, programador): caso Alê (20/12 12:14, Marketplace, ref 768): saiu só o vídeo e a IA parou sem texto; como o vídeo contava em saida, ninguém pedia a resposta e o texto só veio 3 h depois na retomada. Arquivo sozinho ("[enviei ...]") não conta como resposta: pede o texto
+    const soArquivo = saida.length > 0 && saida.every(x => /^\[enviei /.test(String(x || '')));
+    if ((!saida.length || soArquivo) && cutucou < 2 && !f.rotina && !f.dono && !ctx.ackDescartado && (usouFerramenta || !disseNoReply) && sock && conectado) {
       cutucou++; log('IA terminou sem responder (' + paradas.slice(-1)[0] + '); pedindo a resposta', cutucou, f.telefone || f.jid);
       const querAudio = cutucou === 1 && ELEVEN_KEY && (ctx.audioAgora || ((estado.prefAudio || {})[f.jid] > 0));
-      messages.push({ role: 'user', content: [{ type: 'text', text: '(sistema) Você ainda não mandou nenhuma mensagem ao cliente nesta vez. Responda agora ao que ele disse' + (querAudio ? ', em áudio ([[tts:...]]), porque ele mandou ou pediu áudio' : cutucou === 2 ? ', em TEXTO' : '') + '. Se realmente não houver nada a responder, escreva só NO_REPLY.' }] });
+      messages.push({ role: 'user', content: [{ type: 'text', text: (soArquivo ? '(sistema) Nesta vez saiu só o arquivo, sem nenhum texto ao cliente. Responda agora em texto ao que ele disse (sem repetir a descrição que foi na legenda)' : '(sistema) Você ainda não mandou nenhuma mensagem ao cliente nesta vez. Responda agora ao que ele disse') + (querAudio ? ', em áudio ([[tts:...]]), porque ele mandou ou pediu áudio' : cutucou === 2 ? ', em TEXTO' : '') + '. Se realmente não houver nada a responder, escreva só NO_REPLY.' }] });
       continue;
     }
     break;
