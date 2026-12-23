@@ -3777,7 +3777,8 @@ async function rodarEnsaioCorpo(p, jid, ctx, ensaioOrig) {
   async function falarEnsaio(txt) {
     const ult = messages[messages.length - 1];
     if (ult && ult.role === 'user') ult.content.push({ type: 'text', text: txt }); else messages.push({ role: 'user', content: [{ type: 'text', text: txt }] });
-    for (let volta = 0; volta < 9; volta++) {
+    const nAntesE = ensaio.saida.length, rotinaE = /^\[(?:Teste|ROTINA)/.test(String(txt)); let cutucouE = 0;   // 23/12/2026 (teste dos 12 perfis, Juliana): pedirRespostaEnsaio
+    for (let volta = 0; volta < 11; volta++) {
       const resp = await claude(system, messages, ferr);
       { const u = resp.usage || {}; (ensaio.tokens = ensaio.tokens || []).push((u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0)); ensaio.custo = Math.round(((ensaio.custo || 0) + custoUso(u, resp.model)) * 1e4) / 1e4; }
       messages.push({ role: 'assistant', content: (resp.content || []).length ? resp.content : [{ type: 'text', text: '(sem resposta)' }] });
@@ -3790,7 +3791,17 @@ async function rodarEnsaioCorpo(p, jid, ctx, ensaioOrig) {
           resultados.push({ type: 'tool_result', tool_use_id: bl.id, content: conteudoFerr(r) });
         }
       }
-      if (!resultados.length) break;
+      if (!resultados.length) {
+        // 23/12/2026: no atendimento real, quando ela termina sem falar com o cliente (só ferramenta ou só o vídeo), o servidor pede a resposta (até 2 vezes). O ensaio não pedia e o cliente simulado ficava sem resposta (perfil 6, "adianta tentar?"): o teste acusava um erro que o cliente real não vê. Agora o ensaio pede igual.
+        const novasE = ensaio.saida.slice(nAntesE), falouE = novasE.some(x => x.autor === 'ia'), usouE = novasE.some(x => x.autor === 'ferramenta');
+        const nrE = (resp.content || []).some(bl => bl.type === 'text' && /^\s*NO_REPLY\b/.test(bl.text || ''));
+        if (!rotinaE && !falouE && cutucouE < 2 && (usouE || !nrE)) {
+          cutucouE++; ensaio.saida.push({ autor: 'nota', texto: '(ela terminou sem falar com o cliente; o servidor pediu a resposta, como no atendimento real)' });
+          messages.push({ role: 'user', content: [{ type: 'text', text: '(sistema) Você ainda não mandou nenhuma mensagem ao cliente nesta vez. Responda agora ao que ele disse' + (cutucouE === 2 ? ', em TEXTO' : '') + '. Se realmente não houver nada a responder, escreva só NO_REPLY.' }] });
+          continue;
+        }
+        break;
+      }
       messages.push({ role: 'user', content: resultados });
     }
   }
