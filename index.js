@@ -3737,6 +3737,7 @@ async function rodarEnsaioCorpo(p, jid, ctx, ensaioOrig) {
   for (let m of filaE) {
     if (m === null) {
       m = await clienteSimulado(String(p.persona));
+      if (m && /^\s*\(?NO_REPLY\b/i.test(String(m))) m = 'SUMIU';   // 23/12/2026: clienteCaladoEnsaio. Persona que 'some (NO_REPLY)' escrevia NO_REPLY e isso ia para a Bia como fala do cliente; cliente calado é SUMIU (entra a retomada e os follow-ups)
       // 16/12/2026 (Igor, programador): teste 16/12 (perfil 8 Gilson): o cliente simulado escrevia FIM com a Bia ainda perguntando o nome e sem agenda_visita marcar; aí o ensaio acabava antes da visita entrar na agenda. Com pergunta aberta e sem marcação, ele responde a pergunta (até 2 vezes por ensaio)
       try { for (let k = 0; k < 2 && m && /^FIM\b/.test(m.trim()) && fimCedoE < 2; k++) { const ultIa = String(((ensaio.saida.filter(s => s.autor === 'ia').pop()) || {}).texto || '').trim(), marcou = ensaio.saida.some(s => s.autor === 'ferramenta' && /^agenda_visita \{"acao":"marc/i.test(s.texto)); if (marcou || !/\?/.test(ultIa.slice(-200))) break; fimCedoE++; m = await clienteSimulado(String(p.persona), 'ATENÇÃO: o corretor ainda te fez uma pergunta (última mensagem dele) e a visita ainda não foi marcada na agenda. Responda essa pergunta como o cliente responderia; não escreva FIM agora.'); } } catch (e) { }
       if (m && /^(FIM|ERRO)\b/.test(m.trim())) { ensaio.saida.push({ autor: 'fim', texto: m }); break; }
@@ -3763,7 +3764,7 @@ async function rodarEnsaioCorpo(p, jid, ctx, ensaioOrig) {
           if (!ensaio.saida.slice(antesN).some(s => s.autor === 'ia')) { ensaio.saida.push({ autor: 'tempo', texto: '(a Bia respondeu NO_REPLY nesta etapa: não mandou nada)' }); continue; }   // a assistente respondeu NO_REPLY: passa para a próxima etapa
           const r2 = await clienteSimulado(String(p.persona), 'ATENÇÃO: você tinha parado de responder. Passou o tempo indicado entre colchetes e o corretor mandou a última mensagem acima. Reaja como um cliente real: se a mensagem responde a tua dúvida, traz algo novo ou facilita (dia e horário, conta que cabe), volte a responder; se é só cobrança, repetição ou não muda nada do motivo que te fez parar, escreva só SUMIU.');
           if (r2 && /^(FIM|ERRO)\b/.test(r2.trim())) { ensaio.saida.push({ autor: 'fim', texto: r2 }); acabou = true; break; }
-          if (r2 && !/^SUMIU\b/.test(r2.trim())) { m = r2; voltou = true; break; }
+          if (r2 && !/^SUMIU\b/.test(r2.trim()) && !/^\s*\(?NO_REPLY\b/i.test(r2)) { m = r2; voltou = true; break; }
         }
         if (acabou) break;
         if (!voltou) { ensaio.saida.push({ autor: 'fim', texto: 'SUMIU' }); break; }
