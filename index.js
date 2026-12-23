@@ -973,6 +973,15 @@ async function geoTempos(orig, dests) {   // tempo de carro de um ponto até vá
   if (!j || j.code !== 'Ok' || !j.durations) throw new Error('roteador: ' + ((j && j.code) || 'sem resposta'));
   return dests.map((_, i) => ({ min: geoMin(j.durations[0][i + 1]), km: Math.round(((j.distances || [[]])[0][i + 1] || 0) / 100) / 10 }));
 }
+// 23/12/2026 (Djhonata: "tem que buscar a localização, depois tem que aprovar... é uma coisa que eu não precisaria estar fazendo"): geoAprovarSozinho.
+// O que o mapa achou perto de um imóvel LOCALIZADO NO ENDEREÇO CERTO (não aproximado) entra em uso sozinho. Fica para conferência só o aproximado e o que ele mesmo desaprovou (semAuto).
+function geoAprovarSozinho() {
+  let n = 0;
+  for (const p of Object.keys(geo.imoveis || {})) { const g = geo.imoveis[p]; if (g && !g.aprovado && !g.semAuto && g.lat && !g.aprox && (g.entorno || []).length) { g.aprovado = true; g.aprovadoEm = Date.now(); g.aprovadoPor = 'auto'; n++; } }
+  if (n) { geoSalvar(); log('geografia: aprovados sozinhos (endereço certo no mapa)', n); }
+  return n;
+}
+setTimeout(() => { try { geoAprovarSozinho(); } catch (e) { } }, 150e3);
 function geoRef(pasta) { return (/\(ref (\d+)\)/.exec(pasta) || /Refer[êe]ncia no sistema:\s*(\d+)/i.exec(lerTexto(path.join(pasta, 'ficha.md'))) || [])[1] || ''; }
 async function geoRotina(max = 12) {   // aos poucos: localiza no mapa os imóveis novos e levanta o que tem perto de cada um
   if (geoRodando) return 0; geoRodando = true; let n = 0;
@@ -987,6 +996,7 @@ async function geoRotina(max = 12) {   // aos poucos: localiza no mapa os imóve
       try { const x = await geoImovel(p, !!(g && g.aprox)); if (x && !x.aprox) await geoEntorno(p); } catch (e) { geoErro = e.message; }
       geo.imoveis[p] = Object.assign(geo.imoveis[p] || {}, { tentativa: Date.now() });
     }
+    try { geoAprovarSozinho(); } catch (e) { }
     if (n) { geoSalvar(); log('geografia: conferidos', n, 'imóveis; no mapa:', Object.values(geo.imoveis).filter(x => x.lat && !x.aprox).length, geoErro ? '(último erro: ' + geoErro + ')' : ''); }
   } finally { geoRodando = false; }
   return n;
@@ -3656,6 +3666,13 @@ function travaRetornoSemCombinado(ctx, entrada) {
   if (ctx.ensaio) { const s = ensaio.saida || []; let it = -1, ic = -1; s.forEach((x, i) => { if (x.autor === 'tempo') it = i; if (x.autor === 'cliente') ic = i; }); naRotina = it > ic; }
   else naRotina = /ROTINA AUTOM/.test(String(ctx.rotina || ''));
   if (naRotina) return 'Retorno NÃO marcado: o cliente não respondeu nem combinou retorno (isto é rotina automática). As retomadas e os follow-ups já seguem sozinhos; não marque retorno nem diga dia e hora para chamar.';
+  // 23/12/2026 (teste dos 12 perfis, perfis 3 e 10): retornoSemDiaDito. "Vou ver com meu marido/namorado" sem dia nem hora: ela marcava retorno com data inventada e respondia só "combinado".
+  try {
+    const conv = ctx.ensaio ? (ensaio.saida || []) : lerEsp(ctx.jid), cli = conv.filter(m => m && m.autor === 'cliente'), ult = semAcento(String((cli[cli.length - 1] || {}).texto || '')).toLowerCase();
+    const vaiVer = /\bvou (?:ver|falar|conversar|pensar|analisar|dar uma olhada)\b|\bpreciso (?:ver|falar|conversar)\b|\bte (?:falo|aviso|retorno)\b|\beu te falo\b/.test(ult);
+    const temQuando = /\b(?:hoje|amanha|depois de amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo|semana|mes|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|noite|tarde|manha|dia \d{1,2})\b|\b\d{1,2}\s*(?:h|hs|horas|:\d{2})\b/.test(ult);
+    if (vaiVer && !temQuando) return 'Retorno NÃO marcado: ele não disse dia nem hora, e data inventada não é combinado. Regra VAI VER COM O MARIDO, A ESPOSA OU A FAMÍLIA (ajustada em 23/12/2026): primeiro o contorno, UMA vez: "Combinado ✅ O melhor é vocês dois verem juntos: em 20 minutos aqui no escritório eu mostro a conta pros dois e vejo o crédito de vocês na Caixa. Sábado de manhã ou algum dia depois do trabalho fica melhor pra vocês?" (escritório fechado: diga o dia em que reabre). Se você já fez esse convite nesta conversa e ele repetiu que vai ver: "Combinado ✅ Que dia eu te chamo pra saber o que vocês acharam?" e só marque o retorno quando ele disser o dia. Se o "vou ver" é sobre conseguir o dinheiro, siga a regra VOU VER SE CONSIGO O VALOR DA ENTRADA, também sem inventar data.';
+  } catch (e) { }
   return '';
 }
 async function ensaioFerramenta(nome, entrada, ctx) {
@@ -3778,20 +3795,25 @@ async function rodarEnsaioCorpo(p, jid, ctx, ensaioOrig) {
   async function falarEnsaio(txt) {
     const ult = messages[messages.length - 1];
     if (ult && ult.role === 'user') ult.content.push({ type: 'text', text: txt }); else messages.push({ role: 'user', content: [{ type: 'text', text: txt }] });
-    const nAntesE = ensaio.saida.length, rotinaE = /^\[(?:Teste|ROTINA)/.test(String(txt)); let cutucouE = 0;   // 23/12/2026 (teste dos 12 perfis, Juliana): pedirRespostaEnsaio
+    const nAntesE = ensaio.saida.length, rotinaE = /^\[(?:Teste|ROTINA)/.test(String(txt)); let cutucouE = 0; let corrigiuContaE = 0, chamouSimE = false;   // 23/12/2026 (teste dos 12 perfis, Juliana): pedirRespostaEnsaio
     for (let volta = 0; volta < 11; volta++) {
       const resp = await claude(system, messages, ferr);
       { const u = resp.usage || {}; (ensaio.tokens = ensaio.tokens || []).push((u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0)); ensaio.custo = Math.round(((ensaio.custo || 0) + custoUso(u, resp.model)) * 1e4) / 1e4; }
       messages.push({ role: 'assistant', content: (resp.content || []).length ? resp.content : [{ type: 'text', text: '(sem resposta)' }] });
       const resultados = [];
+      if ((resp.content || []).some(bl => bl.type === 'tool_use' && bl.name === 'simular_fluxo')) chamouSimE = true;
+      let seguraContaE = false;   // 23/12/2026: mesma trava do atendimento real (seguraContaPrimeiro)
+      try { seguraContaE = !rotinaE && !corrigiuContaE && !chamouSimE && !ensaio.saida.slice(nAntesE).some(x => x.autor === 'ia') && faltouContaPrimeiro(ensaio.saida.filter(x => x.autor === 'cliente' || x.autor === 'ia'), resp.content); } catch (e) { seguraContaE = false; }
+      if (seguraContaE) { corrigiuContaE = 1; ensaio.saida.push({ autor: 'nota', texto: '(perguntou a parcela e a resposta veio sem a conta: o servidor segurou o texto e pediu o simular_fluxo, como no atendimento real)' }); }
       for (const bl of resp.content || []) {
-        if (bl.type === 'text') { let t = tirarMarcacao(bl.text || ''); try { if (t && !/📋/.test(t)) t = revisorFixo(t, true).texto; } catch (e) { } try { if (t) t = aplicarTravas({ jid, ultCli: ultimaFalaCliente(ctx) || '' }, t, true); } catch (e) { } if (t) t = fuGarantirDia(txt, t);   /* 13/12/2026 (Igor, programador): o ensaio aplica as travas do gerente igual ao atendimento real (teste perfil 10) */ if (t && !/^NO_REPLY\b/.test(t)) ensaio.saida.push({ autor: 'ia', texto: generoDoDono(t) }); }   // 27/11/2026: o ensaio passa pelos mesmos consertos fixos do revisor
+        if (bl.type === 'text') { if (seguraContaE) continue; let t = tirarMarcacao(bl.text || ''); try { if (t && !/📋/.test(t)) t = revisorFixo(t, true).texto; } catch (e) { } try { if (t) t = aplicarTravas({ jid, ultCli: ultimaFalaCliente(ctx) || '' }, t, true); } catch (e) { } if (t) t = fuGarantirDia(txt, t);   /* 13/12/2026 (Igor, programador): o ensaio aplica as travas do gerente igual ao atendimento real (teste perfil 10) */ if (t && !/^NO_REPLY\b/.test(t)) ensaio.saida.push({ autor: 'ia', texto: generoDoDono(t) }); }   // 27/11/2026: o ensaio passa pelos mesmos consertos fixos do revisor
         else if (bl.type === 'tool_use') {
           const r = await ensaioFerramenta(bl.name, bl.input || {}, ctx);
           ensaio.saida.push({ autor: 'ferramenta', texto: bl.name + ' ' + JSON.stringify(bl.input || {}).slice(0, 300) + ' => ' + txtFerr(r).slice(0, 400) });
           resultados.push({ type: 'tool_result', tool_use_id: bl.id, content: conteudoFerr(r) });
         }
       }
+      if (seguraContaE) { if (resultados.length) { resultados.push({ type: 'text', text: AVISO_CONTA }); messages.push({ role: 'user', content: resultados }); } else messages.push({ role: 'user', content: [{ type: 'text', text: AVISO_CONTA }] }); continue; }
       if (!resultados.length) {
         // 23/12/2026: no atendimento real, quando ela termina sem falar com o cliente (só ferramenta ou só o vídeo), o servidor pede a resposta (até 2 vezes). O ensaio não pedia e o cliente simulado ficava sem resposta (perfil 6, "adianta tentar?"): o teste acusava um erro que o cliente real não vê. Agora o ensaio pede igual.
         const novasE = ensaio.saida.slice(nAntesE), falouE = novasE.some(x => x.autor === 'ia'), usouE = novasE.some(x => x.autor === 'ferramenta');
@@ -4242,6 +4264,16 @@ const RE_EU_DJHONATA = /\b(?:aqui\s+(?:é|quem\s+fala\s+é)|(?:eu\s+)?sou(?:\s+e
 // Qualquer outra menção ao nome é falar dele como se fosse outra pessoa ("vou levar para o Djhonata", "o Djhonata fala com você", "quem fecha é o Djhonata").
 const RE_ARROBA_DJHONATA = /\S*(?:[@\/]djhonata|djhonata[._][a-z0-9])\S*/gi;   // @djhonata.vargas, instagram.com/djhonata.vargas: é o endereço dele, não é falar dele
 function falaEmTerceira(t) { return /\bDjhonata\b/i.test(String(t || '').replace(RE_ARROBA_DJHONATA, ' ').replace(RE_EU_DJHONATA, ' ')); }
+const AVISO_CONTA = '(sistema) O texto que você escreveu agora NÃO foi enviado ao cliente. Ele perguntou quanto fica por mês e ainda não recebeu a conta deste imóvel: vale CONTA PRIMEIRO (decisão do Djhonata, 21/12/2026). Chame simular_fluxo agora, com o que ele já disse que tem (se não disse nada, sem valor: sai a conta padrão de exemplo), e siga o que a ferramenta devolver. Não responda só com a parcela da Caixa nem pergunte quanto ele tem no lugar da conta.';
+const RE_PEDIU_PARCELA = /(?:quanto|qual|valor)[^.?!\n]{0,40}(?:por m[eê]s|mensal|parcela|presta[çc])|(?:parcela|presta[çc][aã]o)[^.?!\n]{0,25}(?:quanto|fica|valor)|\bfica (?:em )?quanto\b[^.?!\n]{0,20}m[eê]s/i;
+function faltouContaPrimeiro(conv, conteudo) {   // conv = [{autor, texto}] da conversa; conteudo = blocos da resposta da IA
+  const cli = (conv || []).filter(m => m && m.autor === 'cliente'), ult = String((cli[cli.length - 1] || {}).texto || '');
+  if (!RE_PEDIU_PARCELA.test(ult)) return false;
+  if ((conv || []).some(m => m && m.autor === 'ia' && /📋/.test(String(m.texto || '')))) return false;   // já recebeu uma conta: a pergunta pode ser da Caixa
+  const txt = (conteudo || []).filter(b => b.type === 'text').map(b => String(b.text || '')).join('\n').trim();
+  if (!txt || /^NO_REPLY\b/.test(txt) || /📋/.test(txt)) return false;
+  return true;
+}
 const AVISO_3P = '(sistema) O texto que você escreveu agora NÃO foi enviado ao cliente, porque nele você fala do Djhonata como se fosse outra pessoa. Para o cliente, quem está falando é você, o Djhonata. Escreva a MESMA resposta em primeira pessoa (ex.: em vez de "já pedi para o Djhonata verificar", "vou confirmar isso e já te falo"; em vez de "vou levar isso para o Djhonata e ele fala com você", "vou ver isso aqui e já te retorno"; em vez de "assim que ele responder", "assim que eu confirmar"), sem citar o nome Djhonata nem "ele", sem mudar o resto e sem comentar esta correção.';
 // Ela fala como o Djhonata (homem): "obrigada" vira "obrigado" antes de sair, em texto e em áudio.
 const generoDoDono = (t) => String(t || '').replace(/\b([Oo])brigada\b/g, '$1brigado').replace(/\bOBRIGADA\b/g, 'OBRIGADO')
@@ -4266,7 +4298,7 @@ async function responder(f) {
   const ferramentas = f.dono && !(estado.teste && estado.teste.ativo) ? [...FERRAMENTAS, FERRAMENTA_DONO, FERRAMENTA_PEDIDO] : FERRAMENTAS;
   if (!f.rotina) { try { await sock.sendPresenceUpdate('composing', f.jid); } catch (e) { } }
   const saida = [], textosIA = [], paradas = [];
-  let usouFerramenta = false, cutucou = 0, corrigiuId = 0, corrigiuInv = 0;
+  let usouFerramenta = false, cutucou = 0, corrigiuId = 0, corrigiuInv = 0, corrigiuConta = 0, chamouSim = false;
   try {
   for (let volta = 0; volta < 9; volta++) {
     if (volta === 0) registrarUsoConversa(f.jid, null, f.nome);
@@ -4290,6 +4322,12 @@ async function responder(f) {
     // 12/12/2026 (check-up do Djhonata): antes de dizer que não tem, que é o único ou que só tem um, a busca no catálogo de hoje (buscar_imoveis) é obrigatória
     const seguraInv = !segura3p && !f.dono && !f.rotina && !corrigiuInv && !ctx.buscouImoveis && !saida.length && (resp.content || []).some(b => b.type === 'text' && RE_SEM_ESTOQUE.test(b.text));
     if (seguraInv) { corrigiuInv = 1; log('estoque: disse que não tem (ou que é o único) sem buscar; pedindo a busca no catálogo', f.telefone || f.jid); }
+    // 23/12/2026 (teste dos 12 perfis, perfis 2, 4 e 10): seguraContaPrimeiro. O cliente perguntou quanto fica por mês, ainda não recebeu nenhuma conta nesta conversa e ela respondeu
+    // sem chamar o simular_fluxo (parcela da Caixa de cabeça ou "quanto tu tem hoje?"): o texto não sai e o servidor pede a conta (decisão CONTA PRIMEIRO, Djhonata 21/12/2026). Uma vez por resposta.
+    if ((resp.content || []).some(b => b.type === 'tool_use' && b.name === 'simular_fluxo')) chamouSim = true;
+    let seguraConta = false;
+    try { seguraConta = !segura3p && !seguraInv && !f.dono && !f.rotina && !corrigiuConta && !chamouSim && !saida.length && faltouContaPrimeiro(lerEsp(f.jid), resp.content) && !!imovelDaConversa(f.jid); } catch (e) { seguraConta = false; }
+    if (seguraConta) { corrigiuConta = 1; log('conta primeiro: perguntou a parcela e a resposta veio sem a conta; pedindo o simular_fluxo', f.telefone || f.jid); }
     for (const bloco of resp.content || []) {
       if (bloco.type === 'text') {
         let t = bloco.text.trim();
@@ -4302,7 +4340,7 @@ async function responder(f) {
         if (!f.dono && !f.rotina && t && RE_DISSE_MANDEI_END.test(t)) { try { if (/dona francisca|escrit[óo]rio|1222|sagua[çc]u/i.test(t + ' ' + textoRecenteCliente(f.jid)) && !mandouHaPouco(f.jid, m => ehEnderecoEscritorio(m.texto), 10 * 60e3)) mandaEndDepois = true; } catch (e) { log('endereço dito e não mandado: falhou', e.message); } }
         if (t) textosIA.push(t.slice(0, 200));
         if (!t || /^NO_REPLY\b/.test(t) || /^nada a fazer\W*$/i.test(t)) continue;
-        if (segura3p || seguraInv) continue;
+        if (segura3p || seguraInv || seguraConta) continue;
         // 16/12/2026 (Igor, programador): caso Jacy (15/12 11:17): para uma fala do cliente saíram 3 respostas ("Combinado ✅ / Mais ou menos quando...", depois "Tranquilo 🙏🏼" e "Combinado ✅"). Mensagem que é só um "combinado/tranquilo, Fulano" não sai se a conversa já foi respondida com um desses nos últimos 3 min
         if (!f.dono && !f.rotina) { try { if (soAckIA(t) && lerEsp(f.jid).some(m => m.autor === 'ia' && Date.now() - (m.ts || 0) < 3 * 60e3 && soAckIA(String(m.texto || '').split(/\n|[.!?](?:\s|$)/)[0]))) { ctx.ackDescartado = 1; log('resposta repetida descartada (só "combinado/tranquilo" de novo)', f.telefone || f.jid, t.slice(0, 60)); continue; } } catch (e) { } }
         // o Djhonata pode ter desligado a assistente nessa conversa enquanto ela pensava
@@ -4324,9 +4362,10 @@ async function responder(f) {
       }
     }
     // usou ferramenta: devolve o resultado sempre (mesmo quando ela marca "end_turn"; sem isso a IA dá erro 400)
-    if (resultados.length) { if (segura3p) resultados.push({ type: 'text', text: AVISO_3P }); if (seguraInv) resultados.push({ type: 'text', text: AVISO_INV }); messages.push({ role: 'user', content: resultados }); continue; }
+    if (resultados.length) { if (segura3p) resultados.push({ type: 'text', text: AVISO_3P }); if (seguraInv) resultados.push({ type: 'text', text: AVISO_INV }); if (seguraConta) resultados.push({ type: 'text', text: AVISO_CONTA }); messages.push({ role: 'user', content: resultados }); continue; }
     if (segura3p) { messages.push({ role: 'user', content: [{ type: 'text', text: AVISO_3P }] }); continue; }
     if (seguraInv) { messages.push({ role: 'user', content: [{ type: 'text', text: AVISO_INV }] }); continue; }
+    if (seguraConta) { messages.push({ role: 'user', content: [{ type: 'text', text: AVISO_CONTA }] }); continue; }
     // terminou sem falar nada com o cliente (resposta vazia, ou só usou ferramenta): pede a resposta.
     // 1ª vez: como ele prefere (áudio, se mandou ou pediu); 2ª vez: em texto, para o cliente nunca ficar sem resposta.
     const disseNoReply = textosIA.some(t => /^NO_REPLY\b/.test(t) || /^nada a fazer\W*$/i.test(t));
@@ -7454,7 +7493,7 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
           if (!pastasImoveis().includes(alvo)) return json(res, { erro: 'imóvel não encontrado' }, 404);
           const g = geo.imoveis[alvo] = geo.imoveis[alvo] || {};
           if (typeof b.texto === 'string' && b.texto !== 'manter') g.revisado = b.texto.replace(/\s+/g, ' ').trim().slice(0, 600);
-          g.aprovado = !!b.on && !!(g.revisado || (g.entorno || []).length); g.aprovadoEm = g.aprovado ? Date.now() : 0; geoSalvar();
+          g.aprovado = !!b.on && !!(g.revisado || (g.entorno || []).length); g.aprovadoEm = g.aprovado ? Date.now() : 0; if (!b.on) g.semAuto = true; else delete g.semAuto; geoSalvar();
           return json(res, { ok: true, pasta: alvo, aprovado: g.aprovado, texto: g.revisado || '', auto: geoItensTexto(g.entorno) });
         }
         else if (ac === 'regras_ler') {
