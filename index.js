@@ -4108,7 +4108,20 @@ async function claude(system, messages, ferramentas = FERRAMENTAS, quem = 'rotin
     return await claudeCom(MODELO_APOIO, system, messages, ferramentas, quem);
   }
 }
+// 23/12/2026 (compilado de economia de tokens): cacheConversa. Cada resposta da Bia faz de 3 a 6 chamadas seguidas (uma por ferramenta) e todas reenviavam a conversa inteira
+// (histórico + resultados das ferramentas) a preço cheio; só as regras fixas iam para o cache. Agora o último bloco da conversa leva a marca de cache de 5 minutos:
+// da segunda chamada em diante, o que já foi enviado é lido do cache (20 vezes mais barato). Desliga sozinho se a API recusar (estado.cacheConversa = false).
+function comCacheNaConversa(messages) {
+  try {
+    if (!Array.isArray(messages) || !messages.length) return messages;
+    const out = messages.slice(), i = out.length - 1, m = out[i]; if (!m || !Array.isArray(m.content) || !m.content.length) return messages;
+    const c = m.content.slice(), j = c.length - 1, b = c[j]; if (!b || typeof b !== 'object' || b.cache_control) return messages;
+    if (b.type === 'text' ? !String(b.text || '').trim() : b.type !== 'tool_result') return messages;
+    c[j] = Object.assign({}, b, { cache_control: { type: 'ephemeral' } }); out[i] = Object.assign({}, m, { content: c }); return out;
+  } catch (e) { return messages; }
+}
 async function claudeCom(modelo, system, messages, ferramentas, quem) {
+  let cacheConv = estado.cacheConversa !== false;
   for (let tentativa = 0; tentativa < 3; tentativa++) {
     let r;
     try {
@@ -4116,7 +4129,7 @@ async function claudeCom(modelo, system, messages, ferramentas, quem) {
         method: 'POST',
         headers: { 'x-api-key': API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
         // a IA pensa antes de responder: 1500 era pouco e às vezes acabava só pensando (max_tokens)
-        body: jsonLimpo({ model: modelo, max_tokens: 4000, system, tools: ferramentas, messages })
+        body: jsonLimpo({ model: modelo, max_tokens: 4000, system, tools: ferramentas, messages: cacheConv ? comCacheNaConversa(messages) : messages })
       });
     } catch (e) {   // internet do servidor oscilou ("fetch failed"): tenta de novo
       log('erro de rede com a IA', e.message, 'tentativa', tentativa + 1);
@@ -4127,6 +4140,7 @@ async function claudeCom(modelo, system, messages, ferramentas, quem) {
     if (r.ok) { const j = await r.json(); if (j.usage) { registrarUso(j.usage, j.model || modelo); registrarUsoConversa(quem, j.usage, undefined, j.model || modelo); } return j; }
     const corpo = await r.text();
     log('erro API', r.status, modelo, corpo.slice(0, 300));
+    if (r.status === 400 && cacheConv && /ttl|cache_control|breakpoint/i.test(corpo)) { cacheConv = false; estado.cacheConversa = false; salvarEstado(); log('cache da conversa recusado pela API; desligado (as regras fixas seguem no cache)'); tentativa--; continue; }
     if (r.status === 400 && /ttl|cache_control/i.test(corpo) && Array.isArray(system) && system.some(b => b && b.cache_control && b.cache_control.ttl)) {   // a API recusou o cache de 1 hora: desliga e repete já com o de 5 minutos
       estado.cache1h = false; salvarEstado(); log('cache de 1 hora recusado pela API; voltando ao de 5 minutos');
       system = system.map(b => b && b.cache_control && b.cache_control.ttl ? Object.assign({}, b, { cache_control: { type: 'ephemeral' } }) : b); tentativa--; continue;
