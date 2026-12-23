@@ -3755,7 +3755,7 @@ async function rodarEnsaioCorpo(p, jid, ctx, ensaioOrig) {
             ctx.agoraSim = Math.max(ctx.agoraSim || Date.now(), TA || 0, (ctx.agoraSim || Date.now()) + (ar ? 0 : [3 * 3600e3, 21 * 3600e3, 2 * 864e5][etapaFu - 1] || 0));
             et = Object.assign({}, et, { instr: `[Teste: o tempo passou. Agora é ${new Date(ctx.agoraSim).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}; use esta data como hoje.${ctx.retornoFeito ? ' O retorno combinado já aconteceu (mensagem anterior); não há data pendente.' : ''}] ` + et.instr }); if (ar) ctx.retornoFeito = 1; }
           // 16/12/2026 (Igor, programador): teste 16/12 (perfis 5 e 6): depois do retorno das 17h, a retomada de 3 h caía às 20h e não aparecia nada. No atendimento real ela só sai dentro da janela das retomadas (RET_INI a RET_FIM); o ensaio agora pula igual e mostra o motivo, e mostra quando a Bia respondeu NO_REPLY
-          if (!ar && et.rot === 'Passaram 3 horas sem resposta' && !dentroRetomada(ctx.agoraSim)) { ensaio.saida.push({ autor: 'tempo', texto: et.rot + ' (pulada: às ' + new Date(ctx.agoraSim).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }) + ' está fora da janela das retomadas, ' + RET_INI + ' a ' + RET_FIM + '; no atendimento real ela também não sai)' }); continue; }
+          if (!ar && et.rot === 'Passaram 3 horas sem resposta' && !dentroRetomadaHora(ctx.agoraSim)) { ensaio.saida.push({ autor: 'tempo', texto: et.rot + ' (pulada: às ' + new Date(ctx.agoraSim).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }) + ' está fora da janela das retomadas, ' + RET_INI + ' a ' + RET_FIM + '; no atendimento real ela também não sai)' }); continue; }
           ensaio.saida.push({ autor: 'tempo', texto: et.rot });
           const antesN = ensaio.saida.length;
           if (!ar && /^Passa(?:ram|ou) \d+ dias? sem resposta/.test(et.rot)) { try { et = Object.assign({}, et, { instr: et.instr + fuPerguntaPendente(ensaio.saida) }); } catch (e) { } }   // 16/12/2026 (Igor, programador): follow-up de 1 e 3 dias recebe a pergunta pendente, igual ao real
@@ -4420,7 +4420,8 @@ async function rascunhoTrabalhar() {   // até 3 ao mesmo tempo
 // parou de responder (2h se ela mandou a agenda), dentro das 24h do cliente. Tudo passa pelos freios de envio.
 const rotinas = { rodando: false, dia: '', lembretes: 0, retomadas: 0, ultima: '' };
 function dentroRotina() { const d = agoraSP(); const x = d.getHours() * 60 + d.getMinutes(); return x >= minutos(ROT_INI) && x <= minutos(ROT_FIM); }
-function dentroRetomada(ms) { if (pausaFollowup(ms)) return false; const d = new Date((ms || Date.now()) - 3 * 3600e3), x = d.getUTCHours() * 60 + d.getUTCMinutes(); return x >= minutos(RET_INI) && x <= minutos(RET_FIM); }   // Joinville é UTC-3
+function dentroRetomada(ms) { return !pausaFollowup(ms) && dentroRetomadaHora(ms); }   // 23/12/2026: o ensaio (cliente simulado) usa só o horário, sem a pausa das festas
+function dentroRetomadaHora(ms) { const d = new Date((ms || Date.now()) - 3 * 3600e3), x = d.getUTCHours() * 60 + d.getUTCMinutes(); return x >= minutos(RET_INI) && x <= minutos(RET_FIM); }   // Joinville é UTC-3
 function tel8Chat(jid) { return String((chats[jid] || {}).telefone || pnDe(jid).split('@')[0] || '').replace(/\D/g, '').slice(-8); }
 function jidPorTel8(t8) { let melhor = '', ult = -1; for (const k of Object.keys(chats)) { if (jidValido(k) && tel8Chat(k) === t8 && (chats[k].ult || 0) > ult) { melhor = k; ult = chats[k].ult || 0; } } return melhor; }
 function quandoMs(q) {   // 'AAAA-MM-DDTHH:MM' em Joinville (UTC-3) -> ms; sem hora = 9h
