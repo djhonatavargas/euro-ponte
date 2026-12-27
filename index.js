@@ -1146,7 +1146,7 @@ async function executar(nome, entrada, ctx) {
         if (cliS && !/\d\s*(?:mil\b|k\b|reais)|r\$\s*\d|\d{1,3}\.\d{3}|\b\d{4,}\b|\b(?:dez|quinze|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|duzentos|trezentos)\b|\bmil\b|n[ãa]o tenho|tenho nada|nada guardado|sem entrada|zero|m[ií]nimo|pra come[cç]ar|fgts|carro|moto/i.test(cliS)) { entrada = Object.assign({}, entrada); delete entrada.sinal; log('simulação: sinal que o cliente não disse, tirado', ctx.telefone || ctx.jid); } } } catch (e) { }
       const r = simularFluxo(entrada);
       if (r.erro) return r.erro;
-      try { if (!ctx.dono && ctx.jid && r.pasta) { estado.sim = estado.sim || {}; const mu = estado.sim[ctx.jid] || (estado.sim[ctx.jid] = { blocos: {} }); mu.ult = r.pasta; mu.ultEm = Date.now(); mu.em = Date.now(); if (r.financ > 0) { mu.financ = r.financ; mu.financEm = Date.now(); mu.preco = r.preco; mu.renda = r.renda || mu.renda || 0; } } } catch (e) { }   // 10/12/2026 (Igor, programador): imóvel da conversa. 17/12/2026 (Igor, programador): guarda o financiado, para conferir a parcela da Caixa que a Bia disser
+      try { if (!ctx.dono && ctx.jid && r.pasta) { estado.sim = estado.sim || {}; const mu = estado.sim[ctx.jid] || (estado.sim[ctx.jid] = { blocos: {} }); mu.ult = r.pasta; mu.ultEm = Date.now(); mu.em = Date.now(); if (r.financ > 0) { mu.financ = r.financ; mu.financEm = Date.now(); mu.preco = r.preco; mu.renda = r.renda || mu.renda || 0; mu.fins = mu.fins || {}; mu.fins[r.pasta] = { financ: r.financ, preco: r.preco, entrada: r.entrada, entradaBase: r.entradaBase, renda: r.renda || 0, em: Date.now() }; } } } catch (e) { }   // 27/12/2026 (Igor, programador): guarda a simulação de CADA imóvel (caso Jonathan: duas simulações juntas, a parcela de um foi parar no outro)   // 10/12/2026 (Igor, programador): imóvel da conversa. 17/12/2026 (Igor, programador): guarda o financiado, para conferir a parcela da Caixa que a Bia disser
       // 26/11/2026 (Djhonata, teste com clientes simulados): a conta só sai depois que o cliente viu o imóvel nesta conversa (uma trava por imóvel)
       try { if (!ctx.dono && r.pasta && !(ctx.ofertas && ctx.ofertas[r.pasta]) && !lerEsp(ctx.jid).some(m => m.oferta === r.pasta) && !jaFalamosDoImovel(ctx, r.pasta)) { ctx.travaSim = ctx.travaSim || {}; if (!ctx.travaSim[r.pasta]) { ctx.travaSim[r.pasta] = 1; return 'NÃO MANDE A CONTA AINDA (regra do Djhonata, 26/11/2026): o cliente ainda não viu este imóvel nesta conversa. Primeiro mande a oferta dele (ler_ficha e enviar_arquivo com o vídeo e a descrição) e, se ainda não sabe, pergunte numa pergunta só o bairro que ele quer ou por que quer mudar. A conta vem depois que ele mostrar interesse.'; } } } catch (e) { }
       // 27/11/2026 (Djhonata, teste com clientes simulados): parcela da Caixa acima de 30% da renda = não manda o bloco; oferece o imóvel que cabe (uma trava por imóvel)
@@ -2769,11 +2769,28 @@ function corrigeFalaFixa(f, t, teste) {
     if (sm && sm.financ > 0 && Date.now() - (sm.financEm || 0) < 3 * 864e5) {
       const esp = parcelaEstimada(sm.financ), espTxt = 'R$ ' + esp.toLocaleString('pt-BR');
       const RE_PC = /(parcela\s+(?:da\s+caixa|do\s+financiamento|do\s+banco)[^.!?\n\]]{0,60}?R\$\s*)(\d{1,3}(?:\.\d{3})+|\d{3,5})(?:,\d{2})?/gi;
-      let achou = false;
-      y = y.replace(RE_PC, (m, pre, num) => { achou = true; const v = Number(String(num).replace(/\./g, '')); if (!v || Math.abs(v - esp) <= Math.max(30, esp * 0.03)) return m; n3++; return pre + espTxt.replace(/^R\$\s*/, ''); });
+      let achou = false, smU = null;
+      // 27/12/2026 (Igor, programador): caso Jonathan 27/12: a Bia ofereceu outro imóvel (ref 800, entrada R$ 20 mil) e a trava trocou a parcela certa (R$ 2.080) pela do último imóvel simulado (R$ 3.210).
+      // Agora a parcela é conferida pelo imóvel DA FRASE: valores (R$) ditos antes dela escolhem qual simulação da conversa vale; se citam valor que não bate com nenhuma, não troca.
+      const valoresDe = (txt) => { const o = []; String(txt).replace(/R\$\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?(\s*mil\b)?/gi, (m, n, mil) => { const v = Number(n.replace(/\./g, '')) * (mil ? 1000 : 1); if (v >= 5000) o.push(v); return m; }); return o; };
+      const perto = (a, b) => Number(b) > 0 && Math.abs(a - Number(b)) <= Math.max(1000, Number(b) * 0.02);
+      const cands = Object.values(sm.fins || {}).filter(c => c && c.financ > 0 && Date.now() - (c.em || 0) < 3 * 864e5);
+      if (!cands.length) cands.push({ financ: sm.financ, preco: sm.preco, renda: sm.renda });
+      y = y.replace(RE_PC, (m, pre, num, off, str) => { achou = true; const v = Number(String(num).replace(/\./g, ''));
+        const vals = valoresDe(String(str).slice(Math.max(0, off - 400), off + pre.length - String(pre).match(/R\$\s*$/)[0].length));
+        let alvo = null;
+        const finDito = (/financ\w*[^.!?\n]{0,40}?R\$\s*(\d{1,3}(?:\.\d{3})+|\d+)(\s*mil\b)?/i.exec(String(str).slice(Math.max(0, off - 200), off + m.length)) || []);
+        if (finDito[1]) { const fv = Number(finDito[1].replace(/\./g, '')) * (finDito[2] ? 1000 : 1); if (fv >= 50000) alvo = { financ: fv }; }
+        if (!alvo) { if (!vals.length) alvo = cands.length === 1 ? cands[0] : (cands.find(c => perto(c.financ, sm.financ)) || null);
+          else { let best = 0; for (const c of cands) { const k = vals.filter(x => perto(x, c.preco) || perto(x, c.entrada) || perto(x, c.entradaBase) || perto(x, c.financ)).length; if (k > best) { best = k; alvo = c; } } } }
+        if (!alvo) { log('travas fixas: parcela da Caixa não conferida (imóvel da frase não é o simulado)', (f && (f.telefone || f.jid)) || ''); return m; }
+        if (alvo.preco) smU = alvo;
+        const espA = parcelaEstimada(alvo.financ);
+        if (!v || !espA || Math.abs(v - espA) <= Math.max(30, espA * 0.03)) return m; n3++; return pre + espA.toLocaleString('pt-BR'); });
       if (achou && !/\bteto\b|minha casa minha vida|mcmv/i.test(y)) {
         // 21/12/2026 (Igor, programador): MCMV só com renda somada até R$ 13 mil e imóvel até R$ 600 mil (regra de 16/12); antes dizia "renda até uns R$ 8 mil" sempre
-        const mcmvOk = !(Number(sm.renda) > 13000) && Number(sm.preco) > 0 && Number(sm.preco) <= 600000;
+        const smM = smU || {};   // 27/12/2026 (Igor, programador): MCMV pelo imóvel da frase; sem imóvel conferido, só a frase do teto
+        const mcmvOk = !(Number(smM.renda || sm.renda) > 13000) && Number(smM.preco) > 0 && Number(smM.preco) <= 600000;
         const fr = mcmvOk ? ' Esse valor é o teto: com renda somada de até R$ 13 mil, o Minha Casa Minha Vida pode dar juros menores e baixar essa parcela, e o número certo sai na simulação da Caixa no escritório.' : ' Esse valor é o teto, e o número certo sai na simulação da Caixa no escritório.';
         const k = y.search(/parcela\s+(?:da\s+caixa|do\s+financiamento|do\s+banco)/i), fim = k < 0 ? -1 : y.slice(k).search(/[.!?](?=\s|$|\])/);
         if (fim >= 0) { const pos = k + fim + 1; y = y.slice(0, pos) + fr + y.slice(pos); n4++; }
