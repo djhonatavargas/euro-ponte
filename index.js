@@ -7167,7 +7167,8 @@ Responda SOMENTE com a mensagem final, sem aspas e sem comentários.${jeito ? '\
             const t8 = String(x.p.telefone).replace(/\D/g, '').slice(-8), c = chats[x.j] || {};
             const ms = lerEsp(x.j).slice(-nMsgs);
             partes.push('===== ' + (x.p.nome || 'sem nome') + ' | ' + x.p.telefone + ' | CRM: ' + ((estado.crmStatus || {})[t8] || 'sem card') + (c.anuncio ? ' | anúncio: ' + (c.anuncio.titulo || 'sim') + (c.anuncio.anuncioId ? ' [' + c.anuncio.anuncioId + ((adsMapa[c.anuncio.anuncioId] || {}).pasta ? ' = ' + adsMapa[c.anuncio.anuncioId].pasta : (adsMapa[c.anuncio.anuncioId] || {}).generico ? ' = genérico' : '') + ']' : '') : '') + (x.p.iaOff ? ' | IA desligada neste chat' : '') + '\n'
-              + ms.map(m => hm(m.ts) + ' [' + m.autor + (m.rotina ? ':' + m.rotina : '') + (m.followup ? ':followup' : '') + (m.tipo && m.tipo !== 'text' ? ':' + m.tipo : '') + '] ' + String(m.texto || '').replace(/\s*\n+\s*/g, ' / ').slice(0, m.tipo === 'audio' ? 2500 : 420)).join('\n'));   // áudio vai inteiro (13/11/2026): cortado em 420, o fim do áudio longo ficava fora da avaliação
+              + ms.map(m => hm(m.ts) + ' [' + m.autor + (m.rotina ? ':' + m.rotina : '') + (m.followup ? ':followup' : '') + (m.tipo && m.tipo !== 'text' ? ':' + m.tipo : '') + '] ' + String(m.texto || '').replace(/\s*\n+\s*/g, ' / ').slice(0, m.tipo === 'audio' || m.autor === 'ia' ? 2500 : 420)).join('\n'));   // áudio vai inteiro (13/11/2026): cortado em 420, o fim do áudio longo ficava fora da avaliação
+            // 30/12/2026 (Igor, programador): a mensagem da assistente (autor ia) também vai até 2500; em 420 a conta do fim saía cortada na ronda do Heitor
             for (const rg of gruposDoTel8(t8)) { if (gVistos.has(rg.id) || (!so8 && !(gruposCli.msgs[rg.id] || []).some(m => m.ts >= desde))) continue; gVistos.add(rg.id); partes.push(grupoTexto(rg, desde, nMsgs)); }
             await new Promise(r => setTimeout(r, 2));
           }
